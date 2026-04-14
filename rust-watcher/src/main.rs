@@ -490,7 +490,7 @@ fn main() {
                 let mut last_enriched: Option<serde_json::Map<String, serde_json::Value>> = None;
                 let mut idle_detector = idle::IdleDetector::new(config.smart_capture.idle_threshold);
                 let sleep_ms = (config.watcher.heartbeat_interval * 1000.0) as u64;
-                let pulsetime = config.watcher.heartbeat_interval + 1.0;
+                let pulsetime = config.watcher.pulsetime;
 
                 while running.load(Ordering::SeqCst) {
                     // Check idle
@@ -500,23 +500,28 @@ fn main() {
                         continue;
                     }
 
-                    let window = window::get_current_window().unwrap_or(WindowInfo {
-                        app: "unknown".into(),
-                        title: String::new(),
-                    });
+                    let window = match window::get_current_window() {
+                        Some(w) => w,
+                        None => {
+                            // No focused window (screen locked, loginwindow, etc.)
+                            // Skip heartbeat — don't pollute timeline with "unknown" events
+                            debug!("No focused window, skipping heartbeat");
+                            last_window = None;
+                            thread::sleep(Duration::from_millis(sleep_ms));
+                            continue;
+                        }
+                    };
 
                     let current_key = (window.app.clone(), window.title.clone());
 
                     // Check for window change
                     let changed = last_window.as_ref() != Some(&current_key);
                     if changed {
-                        // Clear stale enriched state
-                        if let Ok(mut state) = shared.lock() {
-                            state.enriched_data = None;
-                            state.enriched_window_key = None;
-                        }
-                        last_enriched = None;
-                        // Signal enrichment thread
+                        // Signal enrichment thread but DON'T clear last_enriched yet —
+                        // wait for the enrichment thread to provide new data before
+                        // switching field sets. This prevents orphaned 1s events with
+                        // quick_enriched_data that can never merge with the subsequent
+                        // enriched heartbeats (different key counts).
                         window_changed.store(true, Ordering::SeqCst);
                         debug!(
                             "Window: {} - {}",
@@ -525,8 +530,11 @@ fn main() {
                         );
                     }
 
-                    // Build event data — use enriched state if available, else reuse
-                    // the last known enriched data so the server can merge heartbeats.
+                    // Build event data — prefer enriched state, then wait for it.
+                    // On window change we DON'T send quick_enriched_data because its
+                    // field set differs from the enriched version, making them
+                    // un-mergeable by aw-server. Instead, we skip until the enrichment
+                    // thread provides the first heartbeat for this window.
                     let data = if let Ok(state) = shared.lock() {
                         if state.enriched_window_key.as_ref() == Some(&current_key) {
                             if let Some(ref enriched) = state.enriched_data {
@@ -535,15 +543,22 @@ fn main() {
                             } else if let Some(ref cached) = last_enriched {
                                 cached.clone()
                             } else {
-                                quick_enriched_data(&window)
+                                // Enrichment thread marked this window but has no data yet
+                                debug!("Waiting for enrichment data for {}", window.app);
+                                last_window = Some(current_key);
+                                thread::sleep(Duration::from_millis(sleep_ms));
+                                continue;
                             }
-                        } else if let Some(ref cached) = last_enriched {
-                            // Same window, enrichment thread hasn't updated yet — reuse cache
-                            cached.clone()
                         } else {
-                            quick_enriched_data(&window)
+                            // Enrichment thread hasn't processed this window yet —
+                            // skip heartbeat to avoid field set mismatch
+                            debug!("Waiting for enrichment data for {}", window.app);
+                            last_window = Some(current_key);
+                            thread::sleep(Duration::from_millis(sleep_ms));
+                            continue;
                         }
                     } else {
+                        // Mutex poisoned — use quick data as last resort
                         quick_enriched_data(&window)
                     };
 
