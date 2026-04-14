@@ -188,7 +188,7 @@ impl Default for OcrConfig {
 impl Default for LlmConfig {
     fn default() -> Self {
         Self {
-            model: "gemma3:4b".into(),
+            model: "gemma4:e2b".into(),
             timeout: 10.0,
             enabled: true,
         }
@@ -311,7 +311,7 @@ mod tests {
         assert_eq!(config.watcher.heartbeat_interval, 1.0);
         assert_eq!(config.smart_capture.idle_threshold, 60.0);
         assert!(config.ocr.enabled);
-        assert_eq!(config.llm.model, "gemma3:4b");
+        assert_eq!(config.llm.model, "gemma4:e2b");
         assert!(config.privacy.exclude_apps.len() >= 4);
     }
 
@@ -322,6 +322,7 @@ mod tests {
         let parsed: Config = toml::from_str(&toml_str).unwrap();
         assert_eq!(parsed.watcher.heartbeat_interval, config.watcher.heartbeat_interval);
         assert_eq!(parsed.ocr.trigger, config.ocr.trigger);
+        assert_eq!(parsed.llm.model, "gemma4:e2b");
     }
 
     #[test]

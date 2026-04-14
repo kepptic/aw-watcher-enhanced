@@ -43,14 +43,22 @@ Config file: `%LOCALAPPDATA%\activitywatch\aw-watcher-enhanced\config.toml`
 
 ```toml
 [watcher]
-poll_time = 5.0
-heartbeat_time = 1.0
+heartbeat_interval = 1.0  # Heartbeat frequency (seconds)
+poll_time = 5.0            # Enrichment capture frequency (seconds)
+pulsetime = 6.0            # Server merge window (seconds)
+
+[smart_capture]
+idle_threshold = 60.0      # Seconds of inactivity before skipping heartbeats
 
 [ocr]
 enabled = false        # Windows OCR not yet implemented
 
 [llm]
 enabled = false        # Requires Ollama
+
+[browser]
+enabled = true
+merge_with_window = true
 
 [privacy]
 exclude_apps = ["1Password"]

@@ -153,18 +153,29 @@ create_config() {
 # ActivityWatch Enhanced Watcher Configuration
 
 [watcher]
-poll_time = 5.0        # Enrichment capture frequency (seconds)
-heartbeat_time = 1.0   # Heartbeat interval (seconds)
+heartbeat_interval = 1.0  # Heartbeat frequency (seconds)
+poll_time = 5.0            # Enrichment capture frequency (seconds)
+pulsetime = 6.0            # Server merge window (seconds) — events within
+                           # this interval with identical data are merged
+
+[smart_capture]
+idle_threshold = 60.0      # Seconds of inactivity before skipping heartbeats
+min_ocr_interval = 5.0     # Minimum seconds between OCR captures
 
 [ocr]
 enabled = true
-min_interval = 10.0    # Minimum seconds between OCR captures
+engine = "auto"
+extract_mode = "keywords"
 max_keywords = 20
 
 [llm]
 enabled = true
-model = "gemma3:1b"    # Ollama model for OCR summarization
+model = "gemma4:e2b"   # Ollama model for OCR summarization
 timeout = 10.0
+
+[browser]
+enabled = true
+merge_with_window = true
 
 [privacy]
 exclude_apps = ["1Password", "Keychain Access"]
@@ -337,6 +348,61 @@ EOF
     chmod +x "$UNINSTALL_SCRIPT"
 }
 
+migrate_bucket_type() {
+    # Older versions created the bucket with type "enhanced_window" instead of
+    # "currentwindow". The AW Activity view only queries for "currentwindow",
+    # so existing installs show "No data". Fix the bucket type in the DB.
+    local AW_DB="$HOME/Library/Application Support/activitywatch/aw-server-rust/sqlite.db"
+    local BUCKET_NAME="aw-watcher-enhanced_$(hostname)"
+
+    if [[ ! -f "$AW_DB" ]]; then
+        return 0
+    fi
+
+    if ! command -v sqlite3 &> /dev/null; then
+        return 0
+    fi
+
+    local CURRENT_TYPE
+    CURRENT_TYPE=$(sqlite3 "$AW_DB" "SELECT type FROM buckets WHERE name='$BUCKET_NAME';" 2>/dev/null || true)
+
+    if [[ "$CURRENT_TYPE" == "enhanced_window" ]]; then
+        info "Migrating bucket type from enhanced_window to currentwindow..."
+
+        # Stop the watcher to avoid write conflicts
+        pkill -x "$BINARY_NAME" 2>/dev/null || true
+
+        # The aw-server-rust holds an exclusive lock, so we need it stopped briefly
+        local AW_SERVER_PID
+        AW_SERVER_PID=$(pgrep -f "aw-server-rust" || true)
+        if [[ -n "$AW_SERVER_PID" ]]; then
+            kill "$AW_SERVER_PID" 2>/dev/null || true
+            sleep 1
+        fi
+
+        sqlite3 "$AW_DB" "UPDATE buckets SET type='currentwindow' WHERE name='$BUCKET_NAME';" 2>/dev/null
+
+        if [[ $? -eq 0 ]]; then
+            success "Bucket type migrated to currentwindow"
+        else
+            warn "Could not migrate bucket type. You may need to restart ActivityWatch and retry."
+        fi
+
+        # Restart aw-server-rust if we stopped it
+        if [[ -n "$AW_SERVER_PID" ]]; then
+            local AW_SERVER_BIN="/Applications/ActivityWatch.app/Contents/Resources/aw-server-rust"
+            if [[ -x "$AW_SERVER_BIN" ]]; then
+                "$AW_SERVER_BIN" &
+                sleep 2
+                success "Restarted aw-server-rust"
+            else
+                warn "Could not restart aw-server-rust. Please restart ActivityWatch."
+            fi
+        fi
+    fi
+    echo ""
+}
+
 show_completion() {
     echo ""
     echo "============================================================"
@@ -421,6 +487,8 @@ main() {
     create_config
     register_with_awqt
     create_uninstall_script
+
+    migrate_bucket_type
 
     if [[ "$INSTALL_SERVICE" == "true" ]]; then
         create_launchd_plist

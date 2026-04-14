@@ -126,18 +126,25 @@ if not exist "%CONFIG_DIR%\config.toml" (
         echo # ActivityWatch Enhanced Watcher Configuration
         echo.
         echo [watcher]
+        echo heartbeat_interval = 1.0
         echo poll_time = 5.0
-        echo heartbeat_time = 1.0
+        echo pulsetime = 6.0
+        echo.
+        echo [smart_capture]
+        echo idle_threshold = 60.0
         echo.
         echo [ocr]
         echo enabled = false
-        echo min_interval = 10.0
         echo max_keywords = 20
         echo.
         echo [llm]
         echo enabled = false
-        echo model = "gemma3:1b"
+        echo model = "gemma4:e2b"
         echo timeout = 10.0
+        echo.
+        echo [browser]
+        echo enabled = true
+        echo merge_with_window = true
         echo.
         echo [privacy]
         echo exclude_apps = ["1Password"]
@@ -172,6 +179,41 @@ if exist "%AW_QT_CONFIG%" (
         echo autostart_modules = ["aw-server-rust", "aw-watcher-afk", "aw-watcher-window", "aw-watcher-enhanced"]
     ) > "%AW_QT_CONFIG%"
     echo [OK] Created aw-qt.toml
+)
+echo.
+
+REM ── Migrate bucket type (upgrade fix) ────────────────────────────────────────
+
+echo [INFO] Checking bucket type migration...
+set "AW_DB=%LOCALAPPDATA%\activitywatch\aw-server-rust\sqlite.db"
+if exist "%AW_DB%" (
+    where sqlite3 >nul 2>&1
+    if !errorlevel! equ 0 (
+        for /f "delims=" %%T in ('sqlite3 "%AW_DB%" "SELECT type FROM buckets WHERE name LIKE 'aw-watcher-enhanced_%%';" 2^>nul') do (
+            if "%%T"=="enhanced_window" (
+                echo [INFO] Migrating bucket type from enhanced_window to currentwindow...
+                taskkill /IM "aw-server-rust.exe" /F >nul 2>&1
+                timeout /t 1 /nobreak >nul
+                sqlite3 "%AW_DB%" "UPDATE buckets SET type='currentwindow' WHERE name LIKE 'aw-watcher-enhanced_%%';" 2>nul
+                if !errorlevel! equ 0 (
+                    echo [OK] Bucket type migrated
+                ) else (
+                    echo [WARN] Could not migrate bucket type. Restart ActivityWatch and retry.
+                )
+                REM Restart server
+                if exist "%LOCALAPPDATA%\Programs\activitywatch\aw-server-rust.exe" (
+                    start "" "%LOCALAPPDATA%\Programs\activitywatch\aw-server-rust.exe"
+                    timeout /t 2 /nobreak >nul
+                    echo [OK] Restarted aw-server-rust
+                ) else (
+                    echo [WARN] Please restart ActivityWatch manually.
+                )
+            )
+        )
+    ) else (
+        echo [INFO] sqlite3 not found, skipping bucket migration.
+        echo        If Activity view shows no data, reinstall with sqlite3 on PATH.
+    )
 )
 echo.
 

@@ -72,22 +72,33 @@ Config file: `~/Library/Application Support/activitywatch/aw-watcher-enhanced/co
 
 ```toml
 [watcher]
-poll_time = 5.0        # Enrichment frequency (seconds)
-heartbeat_time = 1.0   # Heartbeat interval (seconds)
+heartbeat_interval = 1.0  # Heartbeat frequency (seconds)
+poll_time = 5.0            # Enrichment capture frequency (seconds)
+pulsetime = 6.0            # Server merge window — events within this interval
+                           # with identical data are merged into one
+
+[smart_capture]
+idle_threshold = 60.0      # Seconds of inactivity before skipping heartbeats
+min_ocr_interval = 5.0     # Minimum seconds between OCR captures
 
 [ocr]
 enabled = true
-min_interval = 10.0    # Min seconds between OCR captures
+engine = "auto"
+extract_mode = "keywords"
 max_keywords = 20
 
 [llm]
 enabled = true
-model = "gemma3:1b"    # Ollama model (requires Ollama running)
+model = "gemma4:e2b"   # Ollama model (requires Ollama running)
 timeout = 10.0
+
+[browser]
+enabled = true
+merge_with_window = true
 
 [privacy]
 exclude_apps = ["1Password", "Keychain Access"]
-exclude_titles = [".*[Pp]assword.*"]
+exclude_titles = [".*[Pp]assword.*", ".*[Pp]rivate.*"]
 ```
 
 ## Features
