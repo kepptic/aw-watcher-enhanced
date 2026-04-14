@@ -13,57 +13,35 @@ Thank you for your interest in contributing to aw-watcher-enhanced! This documen
    cd aw-watcher-enhanced
    ```
 
-3. Create a virtual environment:
+3. Install the Rust toolchain (1.75+):
    ```bash
-   python3 -m venv venv
-   source venv/bin/activate  # On Windows: .\venv\Scripts\Activate.ps1
+   curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
    ```
 
-4. Install development dependencies:
+4. Build and run:
    ```bash
-   pip install -e ".[dev]"
-   
-   # Platform-specific
-   pip install -e ".[macos]"   # macOS
-   pip install -e ".[windows]" # Windows
-   ```
-
-5. Install pre-commit hooks (optional but recommended):
-   ```bash
-   pip install pre-commit
-   pre-commit install
+   cd rust-watcher
+   cargo build
+   cargo run -- --testing --verbose   # Uses test server on port 5666
    ```
 
 ### Running Tests
 
 ```bash
-# Run all tests
-pytest
-
-# Run with coverage
-pytest --cov=aw_watcher_enhanced
-
-# Run specific test file
-pytest tests/test_ocr.py
+cd rust-watcher
+cargo test              # Run all 55 tests
+cargo test -- --nocapture  # With output
 ```
 
 ### Code Style
 
-We use the following tools for code quality:
-
-- **Black** for code formatting
-- **Ruff** for linting
-- **MyPy** for type checking
+Standard Rust conventions:
+- **rustfmt** for formatting
+- **clippy** for linting
 
 ```bash
-# Format code
-black aw_watcher_enhanced
-
-# Lint
-ruff check aw_watcher_enhanced
-
-# Type check
-mypy aw_watcher_enhanced
+cargo fmt
+cargo clippy
 ```
 
 ## How to Contribute
@@ -145,74 +123,40 @@ docs: Update Windows installation guide
 
 ```
 aw-watcher-enhanced/
-├── aw_watcher_enhanced/     # Main package
-│   ├── __init__.py
-│   ├── main.py              # Entry point and main loop
-│   ├── config.py            # Configuration management
-│   ├── window.py            # Window capture (cross-platform)
-│   ├── ocr.py               # OCR engines and capture
-│   ├── llm_ocr.py           # LLM integration (Ollama)
-│   ├── smart_capture.py     # Idle detection, diff detection
-│   ├── document.py          # Document context extraction
-│   ├── categorizer.py       # Activity categorization
-│   ├── privacy.py           # Privacy filtering
-│   ├── rag_client.py        # RAG database integration
-│   └── rules/               # Categorization rules
-├── browser-extension/       # Chrome/Firefox extension
+├── rust-watcher/            # Rust binary (the watcher)
+│   ├── src/
+│   │   ├── main.rs          # Entry point, heartbeat + enrichment threads
+│   │   ├── aw_client.rs     # ActivityWatch REST API client
+│   │   ├── window.rs        # Window capture (macOS AX, Win32, X11)
+│   │   ├── ocr.rs           # OCR via ScreenCaptureKit + Apple Vision
+│   │   ├── llm.rs           # Ollama LLM integration
+│   │   ├── config.rs        # TOML configuration management
+│   │   ├── categorizer.rs   # Activity categorization rules
+│   │   ├── document.rs      # Document context from window titles
+│   │   ├── browser.rs       # Browser URL merge from aw-watcher-web
+│   │   ├── ide_merger.rs    # VS Code watcher data merge
+│   │   ├── meeting.rs       # Meeting detection
+│   │   ├── idle.rs          # Idle detection (IOKit, GetLastInputInfo)
+│   │   ├── privacy.rs       # Privacy filtering and redaction
+│   │   ├── file_tracker.rs  # File system activity monitoring
+│   │   └── os_events.rs     # OS event tracking
+│   ├── Cargo.toml
+│   └── Cargo.lock
+├── browser-extension/       # Chrome/Edge extension for URL tracking
+├── installer/               # Platform installers (macOS, Windows)
 ├── docs/                    # Documentation
-├── installer/               # Platform installers
-├── tests/                   # Unit tests
-├── pyproject.toml           # Project configuration
 └── README.md
 ```
 
-## Adding a New OCR Engine
-
-1. Add detection logic in `ocr.py`:
-   ```python
-   if not OCR_AVAILABLE:
-       try:
-           from your_ocr_library import OCR
-           OCR_AVAILABLE = True
-           OCR_ENGINE = "your_engine"
-           logger.info("Using Your OCR Engine")
-       except ImportError:
-           pass
-   ```
-
-2. Implement the OCR function:
-   ```python
-   def _ocr_your_engine(image) -> str:
-       """OCR using Your Engine."""
-       try:
-           # Your implementation
-           return text
-       except Exception as e:
-           logger.error(f"Your OCR failed: {e}")
-           return ""
-   ```
-
-3. Add to `ocr_image()` function:
-   ```python
-   elif engine == "your_engine":
-       return _ocr_your_engine(image)
-   ```
-
-4. Add to config options in `config.py`
-
-5. Add tests in `tests/test_ocr.py`
-
-6. Update documentation
-
 ## Adding Platform Support
 
-When adding support for a new platform:
+Each platform-specific module uses `#[cfg(target_os = "...")]` guards:
 
-1. Add platform detection in relevant modules
-2. Implement platform-specific functions with `_function_platform()` naming
-3. Add optional dependencies in `pyproject.toml`
-4. Create installation documentation in `docs/INSTALL-<platform>.md`
-5. Add tests with platform skips where needed
+1. Add the platform implementation in the relevant module (e.g., `window.rs`, `idle.rs`)
+2. Gate it with `#[cfg(target_os = "your_platform")]`
+3. Add conditional dependencies in `Cargo.toml` with `[target.'cfg(...)'.dependencies]`
+4. Create installation documentation in `installer/` or `docs/`
+5. Add tests (platform-specific tests can return early on unsupported platforms)
 
 ## Code of Conduct
 

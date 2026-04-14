@@ -1,245 +1,191 @@
 # aw-watcher-enhanced
 
 [![License: MPL 2.0](https://img.shields.io/badge/License-MPL_2.0-brightgreen.svg)](https://opensource.org/licenses/MPL-2.0)
-[![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/downloads/)
-[![ActivityWatch](https://img.shields.io/badge/ActivityWatch-compatible-orange.svg)](https://activitywatch.net/)
+[![Rust](https://img.shields.io/badge/Rust-1.75+-orange.svg)](https://www.rust-lang.org/)
+[![ActivityWatch](https://img.shields.io/badge/ActivityWatch-compatible-blue.svg)](https://activitywatch.net/)
 
-An enhanced [ActivityWatch](https://activitywatch.net/) watcher with deep accessibility querying, browser URL merging, meeting detection, adaptive OCR, LLM-powered context extraction, and automatic activity categorization.
+A native Rust [ActivityWatch](https://activitywatch.net/) watcher that enriches window events with browser URL merging, meeting detection, OCR screen capture, LLM-powered context extraction, and automatic activity categorization. Drop-in replacement for `aw-watcher-window`.
 
 ## Features
 
 ### Core Enrichment
-- **Deep Accessibility API Querying** - Reads the focused UI element via macOS AXFocusedUIElement to capture which terminal tab, editor pane, or text field is active, with parent chain breadcrumbs (e.g. "Terminal > zsh")
-- **Browser URL Merging** - Merges URL and domain from aw-watcher-web into browser events so you know exactly which page you were on
-- **Context-Switch Metrics** - Tracks `focus_duration` (seconds in current window) and `switches_last_hour` (context switches per hour)
-- **Activity Level Tracking** - Reports `activity_pct` (0-100%) based on mouse/keyboard activity over a rolling 5-minute window
-- **Meeting Detection** - Detects active meetings in Zoom, Teams, Google Meet, FaceTime, WebEx, Slack huddles, Discord calls, and more
+- **Window Tracking** — App name and window title via platform-native APIs (macOS Accessibility, Win32, X11)
+- **Browser URL Merging** — Merges URL and domain from aw-watcher-web into browser events so you know exactly which page you were on
+- **Document Context** — Parses file name, project, language, and doc type from IDE and editor window titles
+- **Meeting Detection** — Detects active meetings in Zoom, Teams, Google Meet, 8x8, WebEx, Slack huddles, and more
+- **IDE Integration** — Merges VS Code watcher data (file, project, language, terminal sessions)
+- **AI Assistant Detection** — Identifies Claude Code, GitHub Copilot, Aider, and Cursor usage
+- **IT Client Extraction** — Detects client/tenant context from Datto RMM, ConnectWise, NinjaOne, Autotask URLs
+- **Remote Desktop Detection** — Identifies RDP, TeamViewer, AnyDesk, Parallels, and other remote sessions
 
 ### Smart Capture
-- **Adaptive OCR** - Only triggers OCR when primary data sources (Accessibility API, browser extension) return thin data; always fires for remote desktop apps; 5-minute safety net fallback when data is rich
-- **Transition Capture** - Captures both the outgoing and incoming window on context switches for complete coverage
-- **OCR Diff Detection** - Skips redundant LLM processing when screen content hasn't changed
-- **Idle Detection** - Automatically reduces polling and skips OCR when user is inactive
+- **Focused-Window OCR** — Captures and OCRs only the focused window (not full screen) via ScreenCaptureKit + Apple Vision
+- **LLM Summarization** — Local Ollama model extracts keywords, client, project, and summary from OCR text
+- **Idle Detection** — Skips heartbeats when user is inactive (IOKit HID on macOS, GetLastInputInfo on Windows)
+- **Dual-Bucket Architecture** — Stable fields (app, title, category) go to the main bucket for clean heartbeat merging; volatile fields (OCR, file activity) go to a separate snapshot bucket
 
-### Analysis & Intelligence
-- **LLM Context Extraction** - Uses local LLMs (via Ollama) to extract document names, client codes, project info, and breadcrumbs from screen content
-- **150+ Categorization Rules** - Automatically categorizes activities into a hierarchy (Work/Development/Coding, Personal/Social Media, etc.)
-- **Privacy Controls** - Configurable app/title/URL exclusions, auto-excluded password managers, optional PII redaction
-
-### CLI Tools
-- **Daily Summary** - `aw-watcher-enhanced --summary [date]` generates time-by-app, time-by-category, meeting time, and context switch reports
-- **Retroactive Reclassification** - `aw-watcher-enhanced --reclassify --start DATE --end DATE` re-runs categorization rules on historical events
+### Analysis
+- **Activity Categorization** — Automatically categorizes activities into a hierarchy (Work/Development/Coding, Communication/Email, etc.)
+- **Privacy Controls** — Configurable app/title/URL exclusions, auto-excluded password managers, optional PII redaction
 
 ## Installation
 
-### macOS (recommended)
+### macOS (installer script, recommended)
 
 ```bash
-# Clone and install
 git clone https://github.com/kepptic/aw-watcher-enhanced.git
-cd aw-watcher-enhanced
-pip3 install -e .
-
-# Register with ActivityWatch
-# pip install creates aw-watcher-enhanced on PATH.
-# aw-qt discovers it automatically via system module search.
+cd aw-watcher-enhanced/installer/macos
+./install.sh             # Build from source + install + register with aw-qt
+./install.sh --service   # Also install launchd auto-start service
+./install.sh --prebuilt  # Skip compilation, use existing binary
 ```
 
-Then add `aw-watcher-enhanced` to your `aw-qt.toml` autostart:
+The installer compiles the Rust binary, copies it to `/usr/local/bin`, creates a default config, and registers with aw-qt. Restart ActivityWatch to activate.
 
-```
-~/Library/Application Support/activitywatch/aw-qt/aw-qt.toml
-```
-
-```toml
-[aw-qt]
-autostart_modules = ["aw-server", "aw-watcher-afk", "aw-watcher-window", "aw-watcher-enhanced"]
-```
-
-Restart ActivityWatch. The watcher appears in the tray menu.
-
-> **Survives ActivityWatch updates** - The pip-installed executable and aw-qt.toml both live outside the .app bundle, so updating ActivityWatch won't break anything.
-
-### macOS (installer script)
+### macOS (manual)
 
 ```bash
-cd installer/macos
-./install.sh             # Interactive: installs package + registers with aw-qt
-./install.sh --service   # Also installs a launchd service as fallback
+git clone https://github.com/kepptic/aw-watcher-enhanced.git
+cd aw-watcher-enhanced/rust-watcher
+cargo build --release
+sudo cp target/release/aw-watcher-enhanced /usr/local/bin/
+aw-watcher-enhanced  # Run directly, or add to aw-qt.toml
 ```
 
 ### Windows
 
-```powershell
+```batch
 git clone https://github.com/kepptic/aw-watcher-enhanced.git
 cd aw-watcher-enhanced
-python -m venv venv
-.\venv\Scripts\Activate.ps1
-pip install -e ".[windows]"
-aw-watcher-enhanced
+installer\install.bat              REM Build + install
+installer\install.bat --service    REM Also create startup task
+installer\install.bat --prebuilt   REM Skip compilation
 ```
 
-See [docs/INSTALL-macos.md](docs/INSTALL-macos.md) or [docs/INSTALL-windows.md](docs/INSTALL-windows.md) for detailed guides.
+See [installer/macos/README.md](installer/macos/README.md) or [installer/README.md](installer/README.md) for detailed guides.
 
 ## Requirements
 
-- **Python 3.9+**
+- **Rust toolchain** (1.75+) for building from source ([rustup.rs](https://rustup.rs))
 - **ActivityWatch** running ([download](https://activitywatch.net/downloads/))
-- **macOS 11+** or **Windows 10/11**
+- **macOS 12+** (Monterey, for ScreenCaptureKit OCR) or **Windows 10/11**
 
 ### Optional
-- **Ollama** for LLM enhancement ([download](https://ollama.ai/))
-- **Qdrant** for RAG-based client detection ([Docker](https://qdrant.tech/))
+- **Ollama** for LLM-powered OCR summarization ([download](https://ollama.ai/)) — default model: `gemma4:e2b`
 
 ## How It Works
 
+Two threads run in parallel:
+
 ```
-┌──────────────────────────────────────────────────────────────────────┐
-│                      aw-watcher-enhanced                             │
-├──────────────────────────────────────────────────────────────────────┤
-│                                                                      │
-│  ┌───────────┐  ┌───────────┐  ┌───────────┐  ┌───────────┐        │
-│  │  Window   │  │ AX Focused│  │  Browser  │  │  Meeting  │        │
-│  │  Capture  │  │  Element  │  │ URL Merge │  │ Detection │        │
-│  └─────┬─────┘  └─────┬─────┘  └─────┬─────┘  └─────┬─────┘        │
-│        └───────────────┴──────────────┴──────────────┘              │
-│                            │                                         │
-│                 ┌──────────▼──────────┐                              │
-│                 │   Adaptive OCR      │  Only fires when data       │
-│                 │   (if data is thin) │  from above is insufficient │
-│                 └──────────┬──────────┘                              │
-│                            │                                         │
-│                 ┌──────────▼──────────┐                              │
-│                 │   LLM Analysis      │  Document, client, project  │
-│                 │   (via Ollama)      │  extraction from OCR text   │
-│                 └──────────┬──────────┘                              │
-│                            │                                         │
-│                 ┌──────────▼──────────┐                              │
-│                 │   Categorize +      │  150+ rules, privacy        │
-│                 │   Store Event       │  filters, then heartbeat    │
-│                 └─────────────────────┘                              │
-│                                                                      │
-│  Metrics: focus_duration, switches_last_hour, activity_pct,          │
-│           in_meeting, meeting_app                                    │
-└──────────────────────────────────────────────────────────────────────┘
+Heartbeat Thread (1s)              Enrichment Thread (5s)
+─────────────────────              ──────────────────────
+ get_current_window()               get_current_window()
+ check idle state                   privacy filter
+ merge enriched data ◄──────────── document context parsing
+ send heartbeat ─────► aw-server    browser URL merge
+                       (main        IDE data merge
+                        bucket)     meeting detection
+                                    OCR + LLM (if enabled)
+                                    file activity tracking
+                                    ────► aw-server
+                                          (snapshot bucket)
 ```
+
+The heartbeat thread fires every second with stable fields (app, title, category) so aw-server can merge them into continuous events. The enrichment thread runs every 5 seconds with the heavier processing (OCR, LLM, network lookups) and sends volatile data to a separate snapshot bucket.
 
 ## Event Data
 
-Events are stored in ActivityWatch with rich metadata:
+Events are stored in the main bucket (`aw-watcher-enhanced_{hostname}`, type `currentwindow`) with stable, mergeable fields:
 
 ```json
 {
-  "timestamp": "2026-03-03T10:30:00.000Z",
-  "duration": 45.5,
+  "timestamp": "2026-04-14T06:34:27Z",
+  "duration": 107.1,
   "data": {
     "app": "Code",
-    "title": "main.py - aw-watcher-enhanced",
-    "focused_element_role": "AXTextField",
-    "focused_element_context": "Terminal > zsh",
-    "url": "https://github.com/kepptic/aw-watcher-enhanced",
-    "domain": "github.com",
-    "focus_duration": 120.5,
-    "switches_last_hour": 42,
-    "activity_pct": 87.3,
-    "in_meeting": false,
-    "llm_document": "main.py",
-    "llm_project": "aw-watcher-enhanced",
-    "ocr_keywords": ["def", "capture_state", "window_data"],
-    "category": "Work/Development/Coding"
+    "title": "main.rs — aw-watcher-enhanced",
+    "category": "Work/Development/Coding",
+    "doc_file": "main.rs",
+    "doc_project": "aw-watcher-enhanced",
+    "doc_type": "code",
+    "doc_ext": "rs"
   }
 }
 ```
 
+Volatile fields (OCR keywords, file activity, OS events) go to a separate snapshot bucket to avoid breaking heartbeat merging.
+
 | Field | Source | Description |
 |-------|--------|-------------|
 | `app`, `title` | Window capture | Active application and window title |
-| `focused_element_role` | Accessibility API | UI element type (AXTextField, AXWebArea, etc.) |
-| `focused_element_context` | AX parent chain | Breadcrumb path (e.g. "Terminal > zsh") |
-| `url`, `domain`, `tab_title` | aw-watcher-web merge | Browser URL data (when browser is active) |
-| `focus_duration` | Context tracker | Seconds spent in current window |
-| `switches_last_hour` | Context tracker | Number of app/window switches in last hour |
-| `activity_pct` | Idle detector | Mouse/keyboard activity percentage (0-100) |
-| `in_meeting`, `meeting_app` | Meeting detector | Whether user is in a video/voice call |
-| `llm_document`, `llm_client`, `llm_project` | LLM (Ollama) | Extracted document/client/project context |
-| `ocr_keywords`, `ocr_entities` | OCR engine | Keywords and entities from screen text |
 | `category` | Rule engine | Activity category (Work/Development/Coding, etc.) |
-| `document` | Title parser | Parsed file/document context from window title |
+| `doc_file`, `doc_project`, `doc_type`, `doc_ext` | Title parser | Parsed document context from window title |
+| `url`, `domain` | aw-watcher-web merge | Browser URL data (when browser is active) |
+| `in_meeting`, `meeting_app` | Meeting detector | Whether user is in a video/voice call |
+| `ai_assistant` | AI detector | Claude Code, GitHub Copilot, Aider, or Cursor |
+| `it_client`, `it_tool` | URL parser | Client/tenant from IT management tool URLs |
+| `remote_host` | Title parser | Remote host from RDP/remote desktop sessions |
+| `ide_file`, `ide_project`, `ide_language` | VS Code watcher | IDE context merged from aw-watcher-vscode |
+| `ocr_keywords` | OCR engine | Keywords from screen text (snapshot bucket) |
+| `ocr_summary`, `ocr_client`, `ocr_project` | LLM (Ollama) | Extracted context from OCR text (snapshot bucket) |
 
 ## Command Line
 
 ```bash
-# Run the watcher
-aw-watcher-enhanced                          # Normal mode (with auto-restart watchdog)
-aw-watcher-enhanced --verbose                # Debug logging
-aw-watcher-enhanced --no-ocr                 # Disable OCR capture
-aw-watcher-enhanced --no-llm                 # Disable LLM enhancement
-aw-watcher-enhanced --no-restart             # Run directly (no watchdog)
-
-# Daily summary
-aw-watcher-enhanced --summary                # Today's summary
-aw-watcher-enhanced --summary yesterday      # Yesterday's summary
-aw-watcher-enhanced --summary 2026-03-01     # Specific date
-aw-watcher-enhanced --summary today --summary-format json  # JSON output
-
-# Retroactive reclassification
-aw-watcher-enhanced --reclassify --start 2026-03-01 --end 2026-03-03 --dry-run  # Preview
-aw-watcher-enhanced --reclassify --start 2026-03-01 --end 2026-03-03            # Apply
+aw-watcher-enhanced              # Normal mode
+aw-watcher-enhanced --verbose    # Debug logging
+aw-watcher-enhanced --no-ocr     # Skip OCR/LLM features
+aw-watcher-enhanced --no-file-watch  # Skip file watching
+aw-watcher-enhanced --testing    # Use testing server (port 5666)
 ```
 
 ## Configuration
 
 Config file locations:
-- **macOS**: `~/Library/Application Support/activitywatch/aw-watcher-enhanced/config.yaml`
-- **Windows**: `%LOCALAPPDATA%\activitywatch\aw-watcher-enhanced\config.yaml`
+- **macOS**: `~/Library/Application Support/activitywatch/aw-watcher-enhanced/config.toml`
+- **Windows**: `%LOCALAPPDATA%\activitywatch\aw-watcher-enhanced\config.toml`
 
-```yaml
-watcher:
-  poll_time: 5.0
-  pulsetime: 6.0
+```toml
+[watcher]
+heartbeat_interval = 1.0  # Heartbeat frequency (seconds)
+poll_time = 5.0            # Enrichment capture frequency (seconds)
+pulsetime = 6.0            # Server merge window (seconds)
 
-smart_capture:
-  idle_threshold: 60.0
-  remote_desktop_interval: 10.0
-  ocr_diff:
-    similarity_threshold: 0.85
-    min_change_chars: 50
+[smart_capture]
+idle_threshold = 60.0      # Seconds before skipping heartbeats
+min_ocr_interval = 5.0     # Min seconds between OCR captures
 
-ocr:
-  enabled: true
-  trigger: adaptive       # adaptive, smart, window_change, periodic
-  periodic_interval: 30
-  adaptive_fallback_interval: 300  # 5-min safety net when data is rich
-  engine: auto
+[ocr]
+enabled = true
+engine = "auto"
+extract_mode = "keywords"
+max_keywords = 20
 
-browser:
-  enabled: true           # Merge URL data from aw-watcher-web
+[llm]
+enabled = true
+model = "gemma4:e2b"       # Ollama model for OCR summarization
+timeout = 10.0
 
-meeting:
-  enabled: true           # Detect Zoom, Teams, Meet, etc.
-  detect_subprocess: true  # Check for Zoom CptHost, etc.
+[browser]
+enabled = true
+merge_with_window = true
 
-llm:
-  enabled: true
-  model: "gemma3:4b"
-  timeout: 10.0
+[meeting]
+enabled = true
+detect_subprocess = true
 
-privacy:
-  exclude_apps:
-    - "1Password"
-    - "Keychain Access"
-  exclude_titles:
-    - ".*[Pp]assword.*"
+[privacy]
+exclude_apps = ["1Password", "Keychain Access"]
+exclude_titles = [".*[Pp]assword.*", ".*[Pp]rivate.*"]
 ```
 
 ## OCR Engines
 
-| Platform | Engine | Speed | Notes |
-|----------|--------|-------|-------|
-| macOS | Apple Vision | ~100ms | Neural Engine accelerated |
-| Windows | Windows OCR | ~200ms | Built-in, no install needed |
-| Windows | RapidOCR | ~400ms | Better accuracy, optional |
-| All | Tesseract | ~800ms | Fallback option |
+| Platform | Engine | Notes |
+|----------|--------|-------|
+| macOS | Apple Vision (ScreenCaptureKit) | Captures focused window only, Neural Engine accelerated |
+| Windows | Not yet available | Planned for future release |
 
 ## Privacy & Security
 
@@ -250,17 +196,18 @@ privacy:
 
 ## Performance
 
-On Apple Silicon (M1/M2/M3):
-- OCR: ~100ms per capture
-- LLM: ~2-3s per analysis
+On Apple Silicon (M1/M2/M3/M4):
+- Native Rust binary, ~6.5MB
+- OCR: ~100ms per capture (focused window only via ScreenCaptureKit)
+- LLM: ~2-4s per analysis with gemma4:e2b
 - Memory: ~50-100MB
 - CPU: <5% average
 
-The watcher is designed to be lightweight with smart throttling:
-- Adaptive OCR only fires when primary data sources are insufficient
-- Skips LLM when screen content hasn't changed
+The watcher is designed to be lightweight:
+- Heartbeats merge into continuous events via aw-server's pulse mechanism
+- Skips heartbeats during screen lock (no "unknown" app pollution)
 - Reduces polling when user is idle
-- Auto-restart watchdog recovers from crashes
+- Volatile data (OCR, file activity) separated into snapshot bucket
 
 ## Contributing
 
@@ -272,13 +219,11 @@ This project is licensed under the Mozilla Public License 2.0 - see the [LICENSE
 
 ## Acknowledgments
 
-- [ActivityWatch](https://activitywatch.net/) - The amazing open-source time tracking foundation
-- [Ollama](https://ollama.ai/) - Local LLM inference
-- [ocrmac](https://github.com/straussmaximilian/ocrmac) - Apple Vision OCR wrapper
-- [RapidOCR](https://github.com/RapidAI/RapidOCR) - Fast ONNX-based OCR
+- [ActivityWatch](https://activitywatch.net/) — The open-source time tracking foundation
+- [Ollama](https://ollama.ai/) — Local LLM inference
 
 ## Related Projects
 
-- [aw-watcher-window](https://github.com/ActivityWatch/aw-watcher-window) - Standard window watcher
-- [aw-watcher-afk](https://github.com/ActivityWatch/aw-watcher-afk) - AFK detection
-- [aw-client](https://github.com/ActivityWatch/aw-client) - Python client library
+- [aw-watcher-window](https://github.com/ActivityWatch/aw-watcher-window) — Standard window watcher (this project replaces it)
+- [aw-watcher-afk](https://github.com/ActivityWatch/aw-watcher-afk) — AFK detection (still needed alongside this watcher)
+- [aw-watcher-web](https://github.com/ActivityWatch/aw-watcher-web) — Browser extension for URL tracking (data merged by this watcher)

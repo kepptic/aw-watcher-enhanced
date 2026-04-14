@@ -5,6 +5,40 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.0] - 2026-04-14
+
+### Changed
+- **Complete rewrite in Rust** — native binary replaces the Python package. ~6.5MB, no runtime dependencies.
+- **LLM model: gemma4:e2b** — benchmarked at 85 tok/s, 3.9s average. Replaces gemma3:1b/4b.
+- **Config format: TOML** — replaces YAML. Config at `config.toml` instead of `config.yaml`.
+
+### Added
+- **Windows platform support** — window tracking via Win32 GetForegroundWindow, idle detection via GetLastInputInfo
+- **Focused-window OCR** — captures only the active window via ScreenCaptureKit + Apple Vision, not the full screen
+- **Dual-bucket architecture** — stable fields (app, title, category) go to main bucket for clean heartbeat merging; volatile fields (OCR, file activity) go to separate snapshot bucket
+- **IDE data merging** — merges VS Code watcher data (file, project, language, terminal sessions)
+- **AI assistant detection** — identifies Claude Code, GitHub Copilot, Aider, Cursor usage
+- **IT client extraction** — detects client/tenant from Datto RMM, ConnectWise, NinjaOne, Autotask URLs
+- **Remote desktop detection** — identifies RDP, TeamViewer, AnyDesk, Parallels sessions
+- **OS event tracking** — app switch and system events (macOS polling, Windows events)
+- **File activity tracking** — monitors recent file changes in watched directories
+- **macOS and Windows installers** — interactive scripts that build, install, register with aw-qt, and optionally create auto-start services
+- **Bucket type migration** — installer detects and fixes stale `enhanced_window` bucket type for existing installs
+
+### Fixed
+- **Heartbeat merging** — first heartbeat after window change now waits for enrichment data, preventing orphaned 0-1s events with mismatched field sets
+- **pulsetime config** — now reads `pulsetime` from config instead of hardcoding `heartbeat_interval + 1.0`
+- **Screen lock pollution** — skips heartbeats when no focused window is detected instead of recording `app: "unknown"` events
+- **Snapshot bucket flattening** — arrays/objects in volatile data are flattened to strings for AW UI compatibility
+
+### Removed
+- Python package and all Python dependencies
+- RAG/Qdrant integration (may return in a future release)
+- Daily summary CLI (`--summary`)
+- Retroactive reclassification CLI (`--reclassify`)
+- Deep Accessibility API element querying (AXFocusedUIElement, parent chain breadcrumbs)
+- Context-switch metrics (focus_duration, switches_last_hour, activity_pct)
+
 ## [0.1.0] - 2024-12-02
 
 ### Added
