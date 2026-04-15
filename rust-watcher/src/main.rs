@@ -7,6 +7,7 @@ mod file_tracker;
 mod idle;
 mod ide_merger;
 mod llm;
+mod llm_cache;
 mod meeting;
 mod ocr;
 mod os_events;
@@ -16,7 +17,7 @@ mod window;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use chrono::Utc;
 use clap::Parser;
@@ -209,7 +210,27 @@ fn main() {
 
                 let poll_time_ms = (config.watcher.poll_time * 1000.0) as u64;
 
+                // LLM cache: avoids re-calling Ollama when a focused window shows
+                // unchanged content. Without this, sitting on one window burns ~4s
+                // of LLM per 5s enrichment cycle indefinitely.
+                let mut llm_cache = llm_cache::LlmCache::new(300, 64);
+                let mut last_stats_log = Instant::now();
+
                 while running.load(Ordering::SeqCst) {
+                    // Log cache stats every 5 minutes so 24/7 operators can see
+                    // how much LLM work is being saved.
+                    if last_stats_log.elapsed().as_secs() >= 300 {
+                        if llm_cache.hits + llm_cache.misses > 0 {
+                            info!(
+                                "LLM cache: {} hits, {} misses, {}% hit rate, {} entries",
+                                llm_cache.hits,
+                                llm_cache.misses,
+                                llm_cache.hit_rate_pct(),
+                                llm_cache.len()
+                            );
+                        }
+                        last_stats_log = Instant::now();
+                    }
                     // Wait for window change or periodic timeout
                     let mut waited = 0u64;
                     while waited < poll_time_ms && running.load(Ordering::SeqCst) {
@@ -389,13 +410,38 @@ fn main() {
                                         .collect();
                                     data.insert("ocr_keywords".into(), kw.into());
                                 }
-                                // Run LLM summarization with app context
+                                // Run LLM summarization with app context.
+                                // Cache by (app, title, content_hash) so repeated
+                                // cycles on unchanged windows skip the expensive
+                                // Ollama call and reuse the last summary.
                                 if let Some(ref llm) = _llm_client {
-                                    if let Some(summary) = llm.summarize_ocr_with_context(
+                                    llm_cache.evict_if_needed();
+                                    let content_hash = llm_cache::LlmCache::hash_content(
+                                        &ocr_result.full_text,
+                                    );
+
+                                    let summary = if let Some(cached) =
+                                        llm_cache.get(&info.app, &effective_title, content_hash)
+                                    {
+                                        debug!("LLM cache hit for {}", info.app);
+                                        Some(cached)
+                                    } else if let Some(fresh) = llm.summarize_ocr_with_context(
                                         &ocr_result.full_text,
                                         &info.app,
                                         &effective_title,
                                     ) {
+                                        llm_cache.insert(
+                                            &info.app,
+                                            &effective_title,
+                                            content_hash,
+                                            fresh.clone(),
+                                        );
+                                        Some(fresh)
+                                    } else {
+                                        None
+                                    };
+
+                                    if let Some(summary) = summary {
                                         if let Some(s) = summary.summary {
                                             data.insert("ocr_summary".into(), s.into());
                                         }
