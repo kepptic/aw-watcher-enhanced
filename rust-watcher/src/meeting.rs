@@ -220,44 +220,86 @@ impl MeetingDetector {
     }
 }
 
-/// Detect if camera and/or microphone are currently active (macOS only).
+/// Detect if camera and/or audio are currently active (macOS only).
+///
+/// Returns `(camera_active, audio_active)`. The "audio_active" signal covers
+/// both speaker output (`audio-out` assertion) and voice-conferencing
+/// daemons (`avconferenced`). It is a strong correlate for "on a call" when
+/// combined with a meeting app being focused.
+///
+/// ### Why not per-process mic detection?
+/// macOS 14+ does not expose a reliable userland signal for "which process
+/// holds the microphone" without TCC database access or private APIs. The
+/// legacy `VDCAssistant` / `IOAudioEngineState` approach breaks on Apple
+/// Silicon. This function uses `pmset -g assertions` resource declarations
+/// and known daemon processes, which work on modern macOS.
 pub fn detect_camera_mic() -> (bool, bool) {
     #[cfg(target_os = "macos")]
     {
-        let camera = Command::new("pgrep")
-            .args(["-x", "VDCAssistant"])
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false)
-            || Command::new("pgrep")
-                .args(["-x", "AppleCameraAssistant"])
-                .output()
-                .map(|o| o.status.success())
-                .unwrap_or(false);
+        // Camera: check for on-demand camera daemons only. We deliberately
+        // exclude `UVCAssistant` and `appleh13camerad` because those run 24/7
+        // on Apple Silicon as system services (they don't indicate active use).
+        //
+        // Reliable camera-in-use detection on modern macOS (15+) requires TCC
+        // database access or private APIs. The orange dot in the menu bar is
+        // the only truly reliable public signal. For now, we only catch Intel
+        // Macs and early Apple Silicon. Returns false on AS Sonoma/Sequoia
+        // even when camera is on — this is a known limitation, not a bug.
+        let camera = process_running(&[
+            "VDCAssistant",           // Intel
+            "AppleCameraAssistant",   // Early AS (on-demand)
+        ]);
 
-        let mic = Command::new("bash")
-            .args([
-                "-c",
-                "ioreg -l | grep -c '\"IOAudioEngineState\" = 1'",
-            ])
+        // Audio (speakers or call): parse `pmset -g assertions` for audio
+        // Resources lines. When an app is actively playing audio OR has an
+        // active voice call, pmset shows entries like:
+        //   Resources: audio-out BuiltInSpeakerDevice
+        //   Resources: audio-in <device>
+        let audio_assertion = Command::new("pmset")
+            .args(["-g", "assertions"])
             .output()
             .ok()
-            .and_then(|o| {
-                String::from_utf8_lossy(&o.stdout)
-                    .trim()
-                    .parse::<i32>()
-                    .ok()
+            .map(|o| {
+                let s = String::from_utf8_lossy(&o.stdout);
+                s.lines().any(|line| {
+                    let t = line.trim_start();
+                    t.starts_with("Resources:")
+                        && (t.contains("audio-out") || t.contains("audio-in"))
+                })
             })
-            .map(|count| count > 0)
             .unwrap_or(false);
 
-        (camera, mic)
+        // Voice-conferencing daemon: macOS starts `avconferenced` when any
+        // app opens a voice call session. It's a secondary signal that works
+        // even when the audio assertion is held by a driver (e.g., virtual
+        // audio cables).
+        let avconf_running = process_running(&["avconferenced"]);
+
+        let audio = audio_assertion || avconf_running;
+
+        (camera, audio)
     }
 
     #[cfg(not(target_os = "macos"))]
     {
         (false, false)
     }
+}
+
+/// Check if any of the given process names are currently running (macOS).
+#[cfg(target_os = "macos")]
+fn process_running(names: &[&str]) -> bool {
+    for name in names {
+        let found = Command::new("pgrep")
+            .args(["-x", name])
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false);
+        if found {
+            return true;
+        }
+    }
+    false
 }
 
 #[cfg(test)]

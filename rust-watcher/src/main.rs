@@ -368,12 +368,16 @@ fn main() {
                                 data.insert("in_meeting".into(), true.into());
                                 data.insert("meeting_app".into(), platform.into());
 
-                                let (camera, mic) = meeting::detect_camera_mic();
+                                // NOTE: "audio_active" is a broader signal than
+                                // mic-only on macOS. It reflects speaker use or
+                                // an active voice-call daemon, since per-process
+                                // mic detection requires TCC/private APIs.
+                                let (camera, audio) = meeting::detect_camera_mic();
                                 if camera {
                                     data.insert("camera_active".into(), true.into());
                                 }
-                                if mic {
-                                    data.insert("mic_active".into(), true.into());
+                                if audio {
+                                    data.insert("audio_active".into(), true.into());
                                 }
                             }
                         }
