@@ -52,6 +52,11 @@ struct OllamaRequest {
 struct OllamaOptions {
     temperature: f32,
     num_predict: u32,
+    // Context window size. Gemma 4 defaults to 131072 tokens, which allocates
+    // ~2GB+ of KV cache on load. Our prompts are ~700 chars (~200 tokens) with
+    // 384 output tokens, so 2048 is generous. Dropping the context shrinks the
+    // resident Ollama memory dramatically (from ~8GB to ~3-4GB for e2b).
+    num_ctx: u32,
 }
 
 /// Ollama API response.
@@ -135,6 +140,7 @@ impl LlmClient {
             options: OllamaOptions {
                 temperature: 0.0,
                 num_predict: 384,
+                num_ctx: 2048,
             },
         };
 
