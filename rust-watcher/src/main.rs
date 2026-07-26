@@ -299,6 +299,26 @@ fn main() {
                             }
                         }
 
+                        // Re-apply privacy after browser enrichment so sensitive URLs and
+                        // clean tab titles are filtered before categorization or OCR.
+                        if !privacy::apply_privacy_filters(&mut data, &config.privacy) {
+                            if let Ok(mut state) = shared.lock() {
+                                state.enriched_data = None;
+                                state.enriched_window_key = None;
+                            }
+                            continue;
+                        }
+                        let suppress_ocr = data
+                            .get("title")
+                            .and_then(|v| v.as_str())
+                            .map(|v| v == "[REDACTED]")
+                            .unwrap_or(false)
+                            || data
+                                .get("url")
+                                .and_then(|v| v.as_str())
+                                .map(|v| v == "[REDACTED]")
+                                .unwrap_or(false);
+
                         // Categorize (after browser merge so URL/domain are available)
                         let category = categorizer::categorize_with_url(
                             &info.app, &effective_title, &url, &domain,
@@ -402,6 +422,7 @@ fn main() {
                         }
 
                         // OCR capture — focused window only for better accuracy
+                        if !suppress_ocr {
                         if let Some(ref mut engine) = ocr_engine {
                             let wid = window::get_focused_window_id();
                             debug!("OCR window_id={:?} for {}", wid, info.app);
@@ -454,6 +475,7 @@ fn main() {
                                         }
                                         if let Some(p) = summary.project {
                                             data.insert("ocr_project".into(), p.into());
+                                        }
                                         }
                                     }
                                 }
@@ -585,7 +607,7 @@ fn main() {
                     // field set differs from the enriched version, making them
                     // un-mergeable by aw-server. Instead, we skip until the enrichment
                     // thread provides the first heartbeat for this window.
-                    let data = if let Ok(state) = shared.lock() {
+                    let mut data = if let Ok(state) = shared.lock() {
                         if state.enriched_window_key.as_ref() == Some(&current_key) {
                             if let Some(ref enriched) = state.enriched_data {
                                 last_enriched = Some(enriched.clone());
@@ -611,6 +633,14 @@ fn main() {
                         // Mutex poisoned — use quick data as last resort
                         quick_enriched_data(&window)
                     };
+
+                    // The heartbeat path can run before enrichment completes. Apply the
+                    // same privacy policy here so that fast/basic events cannot bypass it.
+                    if !privacy::apply_privacy_filters(&mut data, &config.privacy) {
+                        last_window = Some(current_key);
+                        thread::sleep(Duration::from_millis(sleep_ms));
+                        continue;
+                    }
 
                     let event = Event {
                         timestamp: Utc::now(),
