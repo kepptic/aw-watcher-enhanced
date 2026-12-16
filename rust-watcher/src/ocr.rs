@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 //! Screen capture and OCR for aw-watcher-enhanced.
 //!
-//! macOS: ScreenCaptureKit (capture) + Vision framework (OCR).
+//! macOS: CoreGraphics window capture + Vision framework (OCR).
 //! Captures the current screen and extracts text using Apple's native
 //! VNRecognizeTextRequest. Zero external dependencies for OCR.
 
@@ -28,7 +28,7 @@ impl OcrEngine {
     pub fn new(min_interval: f64, max_keywords: usize) -> Self {
         let available = cfg!(target_os = "macos");
         if available {
-            info!("OCR engine: Apple Vision (ScreenCaptureKit + VNRecognizeTextRequest)");
+            info!("OCR engine: Apple Vision (CGWindowListCreateImage + VNRecognizeTextRequest)");
         } else {
             info!("OCR engine: not available on this platform");
         }
@@ -114,7 +114,7 @@ mod macos {
     use super::{extract_keywords, OcrResult};
     use std::ffi::c_void;
 
-    // ScreenCaptureKit capture via CGWindowList (simpler, no permission prompts for own display)
+    // Capture via CGWindowListCreateImage (needs Screen Recording permission)
     #[link(name = "CoreGraphics", kind = "framework")]
     extern "C" {
         fn CGMainDisplayID() -> u32;
