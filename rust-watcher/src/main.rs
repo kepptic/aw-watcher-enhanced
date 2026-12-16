@@ -442,7 +442,12 @@ fn main() {
                         // Skipped when anything was redacted, when the window id is
                         // unknown (never fall back to a full-screen capture), and
                         // when focus moved since the privacy check.
-                        let ocr_target = if redacted {
+                        // A browser page with no verified URL cannot be checked
+                        // against exclude_urls, so it is not captured either.
+                        let unverified_browser_page = browser::is_browser_app(&info.app)
+                            && safe.url.is_empty()
+                            && !config.privacy.exclude_urls.is_empty();
+                        let ocr_target = if redacted || unverified_browser_page {
                             None
                         } else {
                             ocr_engine.as_mut().and_then(|engine| {
