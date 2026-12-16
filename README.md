@@ -199,6 +199,14 @@ Other keys in the generated `config.toml` (`ocr.trigger`, `smart_capture.ocr_dif
 - **Redacted Windows** - A title or URL matching `exclude_titles` / `exclude_urls` is recorded as `[REDACTED]`; OCR and every field derived from it (document, IT client, remote host, IDE) are skipped for that window; category and AI assistant use the app name only. Recent file paths and IDE fields matching `exclude_titles` are dropped
 - **URL rules need aw-watcher-web** - `exclude_urls` can only match when the browser extension reports the focused tab; in a browser without it (or a private window) only title rules apply
 
+### Privacy
+
+- **Records:** the focused app name and window title, browser URL/domain (merged from aw-watcher-web), fields derived from these (category, document, IT client, remote host, AI assistant), IDE context (merged from aw-watcher-vscode), meeting state, the names of apps you switch to, the last 5 created or modified file paths in `~/Documents`, `~/Desktop`, `~/Projects`, `~/Developer` and `~/Code`, and keywords, a short summary and a client/project name extracted from OCR of the focused window. It does not record keystrokes and does not store screenshots or raw OCR text.
+- **Local only:** events go to your own ActivityWatch server at `127.0.0.1:5600`. If LLM summarization is enabled, the scrubbed OCR text, app name and title are sent to a local Ollama at `localhost:11434`. The watcher itself contacts no other server.
+- **Stored in:** ActivityWatch buckets `aw-watcher-enhanced_<hostname>` and `aw-watcher-enhanced_snapshot_<hostname>`; config lives in `<config dir>/activitywatch/aw-watcher-enhanced/`.
+- **Delete:** remove those buckets in the ActivityWatch web UI (Buckets, then delete), or `curl -X DELETE "http://127.0.0.1:5600/api/0/buckets/<bucket-id>?force=1"`.
+- **Shared or work machines:** tell anyone whose activity is tracked (including other users of the machine) that this watcher is installed and what it records.
+
 ## Performance
 
 On Apple Silicon (M1/M2/M3/M4):
