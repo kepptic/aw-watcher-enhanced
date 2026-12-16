@@ -196,7 +196,8 @@ Other keys in the generated `config.toml` (`ocr.trigger`, `smart_capture.ocr_dif
 - **Configurable Exclusions** - Exclude apps, titles, and URLs by pattern
 - **Auto-Exclusions** - Password managers automatically excluded
 - **Content Redaction** - SSNs and card numbers are always scrubbed from OCR text; emails and phone numbers when `redact_emails` / `redact_phones` are true; lines and keywords matching `redact_patterns` are dropped
-- **Redacted Windows** - A title or URL matching `exclude_titles` / `exclude_urls` is recorded as `[REDACTED]`; OCR and every field derived from it (document, IT client, remote host, IDE) are skipped for that window; category and AI assistant use the app name only
+- **Redacted Windows** - A title or URL matching `exclude_titles` / `exclude_urls` is recorded as `[REDACTED]`; OCR and every field derived from it (document, IT client, remote host, IDE) are skipped for that window; category and AI assistant use the app name only. Recent file paths and IDE fields matching `exclude_titles` are dropped
+- **URL rules need aw-watcher-web** - `exclude_urls` can only match when the browser extension reports the focused tab; in a browser without it (or a private window) only title rules apply
 
 ## Performance
 

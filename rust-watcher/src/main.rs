@@ -254,7 +254,15 @@ fn main() {
                         let mut raw_url = String::new();
                         let mut raw_domain = String::new();
                         if config.browser.enabled && browser::is_browser_app(&info.app) {
-                            if let Some(bd) = browser_merger.get_browser_data(&client) {
+                            // The extension's latest event may belong to another
+                            // browser or tab; only use it when its tab title is part
+                            // of the focused window title.
+                            if let Some(bd) = browser_merger
+                                .get_browser_data(&client)
+                                .filter(|bd| {
+                                    !bd.tab_title.is_empty() && info.title.contains(&bd.tab_title)
+                                })
+                            {
                                 raw_tab_title = bd.tab_title;
                                 raw_url = bd.url;
                                 raw_domain = bd.domain;
@@ -347,8 +355,14 @@ fn main() {
                             // context). Skipped on redaction: it carries file paths.
                             if let Some(ide_data) = ide_merger.get_ide_data(&client, &info.app)
                             {
-                                for (k, v) in ide_data.fields {
-                                    data.insert(k, v);
+                                // IDE fields carry full paths the title rules never saw.
+                                let sensitive = ide_data.fields.values().any(|v| {
+                                    v.as_str().is_some_and(|s| privacy_filter.is_sensitive_text(s))
+                                });
+                                if !sensitive {
+                                    for (k, v) in ide_data.fields {
+                                        data.insert(k, v);
+                                    }
                                 }
                             }
                         }
@@ -405,9 +419,10 @@ fn main() {
                         }
 
                         // Recent file activity
-                        if let Some(ref ft) = file_tracker {
+                        if let (false, Some(ft)) = (redacted, file_tracker.as_ref()) {
                             if let Ok(tracker) = ft.lock() {
-                                let files = tracker.get_recent_files(5);
+                                let mut files = tracker.get_recent_files(5);
+                                files.retain(|f| !privacy_filter.is_sensitive_text(&f.path));
                                 if !files.is_empty() {
                                     let file_list: Vec<serde_json::Value> = files
                                         .iter()
@@ -497,7 +512,12 @@ fn main() {
                         }
 
                         // OS events (flush recent)
-                        let os_events = os_listener.flush_events();
+                        let mut os_events = os_listener.flush_events();
+                        os_events.retain(|e| {
+                            e.app_name
+                                .as_deref()
+                                .map_or(true, |a| !privacy_filter.is_excluded_app(a))
+                        });
                         if !os_events.is_empty() {
                             let events_json: Vec<serde_json::Value> = os_events
                                 .iter()

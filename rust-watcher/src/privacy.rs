@@ -130,7 +130,12 @@ impl PrivacyFilter {
         }
     }
 
-    fn is_excluded_app(&self, app: &str) -> bool {
+    /// True when free text (a file path, an IDE field) matches a title rule.
+    pub fn is_sensitive_text(&self, text: &str) -> bool {
+        self.title_matches(text)
+    }
+
+    pub fn is_excluded_app(&self, app: &str) -> bool {
         if is_sensitive_app(app) {
             return true;
         }
