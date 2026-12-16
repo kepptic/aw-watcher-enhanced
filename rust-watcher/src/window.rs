@@ -135,6 +135,7 @@ mod macos {
             // Autorelease pool to drain ObjC autoreleased objects per call.
             // Called every 1s from the heartbeat thread — without this, objects leak.
             let pool = create_autorelease_pool();
+            ensure_window_server_connection();
 
             let result = if let Some(info) = get_via_ax() {
                 Some(info)
@@ -145,6 +146,24 @@ mod macos {
             drain_autorelease_pool(pool);
             result
         }
+    }
+
+    /// AX queries from a process with no window-server connection fail with
+    /// kAXErrorCannotComplete (-25204), so every title would come back empty.
+    /// One CoreGraphics window-list call opens that connection. Measured on
+    /// macOS 27.2: without it AXFocusedApplication failed on every call.
+    fn ensure_window_server_connection() {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| unsafe {
+            #[link(name = "CoreGraphics", kind = "framework")]
+            extern "C" {
+                fn CGWindowListCopyWindowInfo(option: u32, relative_to: u32) -> *const c_void;
+            }
+            let list = CGWindowListCopyWindowInfo(17, 0);
+            if !list.is_null() {
+                CFRelease(list);
+            }
+        });
     }
 
     unsafe fn create_autorelease_pool() -> *const c_void {
