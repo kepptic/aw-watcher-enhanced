@@ -52,6 +52,19 @@ sudo cp target/release/aw-watcher-enhanced /usr/local/bin/
 aw-watcher-enhanced  # Run directly, or add to aw-qt.toml
 ```
 
+### With the Tauri app (aw-tauri)
+
+ActivityWatch 0.14 also ships a Tauri desktop app. It finds `aw-*` binaries on its `PATH` plus `discovery_paths`; an app started from the Dock or at login does not see Homebrew's or `/usr/local/bin`, so list that folder. In `~/Library/Application Support/activitywatch/aw-tauri/config.toml`:
+
+```toml
+discovery_paths = ["/usr/local/bin"]   # or /opt/homebrew/bin
+
+[autostart]
+modules = ["aw-watcher-afk", "aw-watcher-enhanced"]
+```
+
+Its bundle id differs from the classic app (`net.activitywatch.tauri`), so macOS asks again for Accessibility and Screen Recording.
+
 ### Windows
 
 ```batch
