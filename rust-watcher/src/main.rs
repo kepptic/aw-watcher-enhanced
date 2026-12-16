@@ -177,6 +177,7 @@ fn main() {
                 let mut browser_merger =
                     browser::BrowserDataMerger::new(config.browser.bucket_refresh_interval as f64);
                 let mut ide_merger = ide_merger::IdeDataMerger::new();
+                let privacy_filter = privacy::PrivacyFilter::new(&config.privacy);
                 let mut meeting_detector = meeting::MeetingDetector::new();
                 let mut ocr_engine = if !no_ocr && config.ocr.enabled {
                     let engine = ocr::OcrEngine::new(
@@ -247,108 +248,113 @@ fn main() {
 
                     // Capture full enriched state
                     if let Some(info) = window::get_current_window() {
-                        let mut data = serde_json::Map::new();
-                        data.insert("app".into(), info.app.clone().into());
-                        data.insert("title".into(), info.title.clone().into());
-
-                        // Privacy filter first — may exclude or redact
-                        if !privacy::apply_privacy_filters(&mut data, &config.privacy) {
-                            debug!("Event excluded by privacy filter");
-                            // Store empty enriched state so heartbeat uses basic data
-                            if let Ok(mut state) = shared.lock() {
-                                state.enriched_data = None;
-                                state.enriched_window_key = None;
-                            }
-                            continue;
-                        }
-
-                        // Parse document context
-                        if let Some(doc) =
-                            document::parse_document_context(&info.app, &info.title)
-                        {
-                            if let Some(f) = &doc.filename {
-                                data.insert("doc_file".into(), f.clone().into());
-                            }
-                            if let Some(p) = &doc.project {
-                                data.insert("doc_project".into(), p.clone().into());
-                            }
-                            if let Some(t) = &doc.doc_type {
-                                data.insert("doc_type".into(), t.clone().into());
-                            }
-                            if let Some(e) = &doc.extension {
-                                data.insert("doc_ext".into(), e.clone().into());
-                            }
-                        }
-
-                        // Browser data merge — use web extension's URL/title
-                        let mut url = String::new();
-                        let mut domain = String::new();
-                        let mut effective_title = info.title.clone();
+                        // Gather raw browser data first so the privacy policy sees
+                        // every input before anything is derived from it.
+                        let mut raw_tab_title = String::new();
+                        let mut raw_url = String::new();
+                        let mut raw_domain = String::new();
                         if config.browser.enabled && browser::is_browser_app(&info.app) {
                             if let Some(bd) = browser_merger.get_browser_data(&client) {
-                                url = bd.url.clone();
-                                domain = bd.domain.clone();
-                                data.insert("url".into(), bd.url.into());
-                                data.insert("domain".into(), bd.domain.into());
-                                // Use the web extension's clean tab title instead of
-                                // the AX API window title (which has browser suffix)
-                                if !bd.tab_title.is_empty() {
-                                    effective_title = bd.tab_title.clone();
-                                    data.insert("title".into(), bd.tab_title.into());
+                                raw_tab_title = bd.tab_title;
+                                raw_url = bd.url;
+                                raw_domain = bd.domain;
+                            }
+                        }
+
+                        // Privacy filter on raw inputs. From here on only `safe`
+                        // values are recorded or used for derivation.
+                        let safe = match privacy_filter.evaluate(
+                            &info.app,
+                            &info.title,
+                            &raw_tab_title,
+                            &raw_url,
+                            &raw_domain,
+                        ) {
+                            privacy::Decision::Exclude => {
+                                debug!("Event excluded by privacy filter");
+                                if let Ok(mut state) = shared.lock() {
+                                    state.enriched_data = None;
+                                    state.enriched_window_key = None;
+                                }
+                                continue;
+                            }
+                            privacy::Decision::Allow(a) => a,
+                        };
+                        drop((raw_tab_title, raw_url, raw_domain));
+                        let redacted = safe.is_redacted();
+                        // The window title used for derivation: the AX title when
+                        // nothing matched, else empty.
+                        let derive_window_title: &str =
+                            if redacted { "" } else { &info.title };
+                        let effective_title = safe.derivable_title().to_string();
+                        let url = safe.url.clone();
+                        let domain = safe.domain.clone();
+
+                        let mut data = serde_json::Map::new();
+                        data.insert("app".into(), info.app.clone().into());
+                        data.insert("title".into(), safe.title.clone().into());
+                        if !url.is_empty() {
+                            data.insert("url".into(), url.clone().into());
+                            data.insert("domain".into(), domain.clone().into());
+                        } else if safe.url_redacted {
+                            data.insert("url".into(), privacy::REDACTED.into());
+                            data.insert("domain".into(), privacy::REDACTED.into());
+                        }
+
+                        // Parse document context (only from an unredacted title)
+                        if !redacted {
+                            if let Some(doc) =
+                                document::parse_document_context(&info.app, derive_window_title)
+                            {
+                                if let Some(f) = &doc.filename {
+                                    data.insert("doc_file".into(), f.clone().into());
+                                }
+                                if let Some(p) = &doc.project {
+                                    data.insert("doc_project".into(), p.clone().into());
+                                }
+                                if let Some(t) = &doc.doc_type {
+                                    data.insert("doc_type".into(), t.clone().into());
+                                }
+                                if let Some(e) = &doc.extension {
+                                    data.insert("doc_ext".into(), e.clone().into());
                                 }
                             }
                         }
 
-                        // Re-apply privacy after browser enrichment so sensitive URLs and
-                        // clean tab titles are filtered before categorization or OCR.
-                        if !privacy::apply_privacy_filters(&mut data, &config.privacy) {
-                            if let Ok(mut state) = shared.lock() {
-                                state.enriched_data = None;
-                                state.enriched_window_key = None;
-                            }
-                            continue;
-                        }
-                        let suppress_ocr = data
-                            .get("title")
-                            .and_then(|v| v.as_str())
-                            .map(|v| v == "[REDACTED]")
-                            .unwrap_or(false)
-                            || data
-                                .get("url")
-                                .and_then(|v| v.as_str())
-                                .map(|v| v == "[REDACTED]")
-                                .unwrap_or(false);
-
-                        // Categorize (after browser merge so URL/domain are available)
+                        // Categorize from safe values only
                         let category = categorizer::categorize_with_url(
                             &info.app, &effective_title, &url, &domain,
                         );
                         data.insert("category".into(), category.into());
 
-                        // Extract IT client/tenant from known management tool URLs
-                        if let Some((client_name, tool)) =
-                            categorizer::extract_it_client(&url, &domain, &effective_title)
-                        {
-                            data.insert("it_client".into(), client_name.into());
-                            data.insert("it_tool".into(), tool.into());
-                        }
+                        if !redacted {
+                            // Extract IT client/tenant from known management tool URLs
+                            if let Some((client_name, tool)) =
+                                categorizer::extract_it_client(&url, &domain, &effective_title)
+                            {
+                                data.insert("it_client".into(), client_name.into());
+                                data.insert("it_tool".into(), tool.into());
+                            }
 
-                        // Extract remote host for RDP/remote desktop sessions
-                        if let Some(host) =
-                            categorizer::extract_remote_host(&info.app, &effective_title)
-                        {
-                            data.insert("remote_host".into(), host.into());
-                        }
+                            // Extract remote host for RDP/remote desktop sessions
+                            if let Some(host) =
+                                categorizer::extract_remote_host(&info.app, &effective_title)
+                            {
+                                data.insert("remote_host".into(), host.into());
+                            }
 
-                        // IDE data merge (before AI detection — provides terminal context)
-                        if let Some(ide_data) = ide_merger.get_ide_data(&client, &info.app) {
-                            for (k, v) in ide_data.fields {
-                                data.insert(k, v);
+                            // IDE data merge (before AI detection — provides terminal
+                            // context). Skipped on redaction: it carries file paths.
+                            if let Some(ide_data) = ide_merger.get_ide_data(&client, &info.app)
+                            {
+                                for (k, v) in ide_data.fields {
+                                    data.insert(k, v);
+                                }
                             }
                         }
 
                         // Detect AI assistant from title or IDE terminal name
-                        let title_lower = info.title.to_lowercase();
+                        let title_lower = derive_window_title.to_lowercase();
                         let ide_terminal = data
                             .get("ide_active_terminal")
                             .and_then(|v| v.as_str())
@@ -374,14 +380,10 @@ fn main() {
 
                         // Meeting detection
                         if config.meeting.enabled {
-                            let url = data
-                                .get("url")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or("");
                             let (in_meeting, platform) = meeting_detector.detect(
                                 &info.app,
-                                &info.title,
-                                url,
+                                derive_window_title,
+                                &url,
                                 config.meeting.detect_subprocess,
                             );
                             if in_meeting {
@@ -422,17 +424,29 @@ fn main() {
                         }
 
                         // OCR capture — focused window only for better accuracy
-                        if !suppress_ocr {
-                        if let Some(ref mut engine) = ocr_engine {
-                            let wid = window::get_focused_window_id();
-                            debug!("OCR window_id={:?} for {}", wid, info.app);
-                            if let Some(ocr_result) = engine.capture_and_ocr_window(wid) {
-                                if !ocr_result.keywords.is_empty() {
-                                    let kw: Vec<serde_json::Value> = ocr_result
-                                        .keywords
-                                        .iter()
-                                        .map(|k| k.clone().into())
-                                        .collect();
+                        // Skipped when anything was redacted, when the window id is
+                        // unknown (never fall back to a full-screen capture), and
+                        // when focus moved since the privacy check.
+                        let ocr_target = if redacted {
+                            None
+                        } else {
+                            ocr_engine.as_mut().and_then(|engine| {
+                                let wid = window::get_focused_window_id()?;
+                                let still_same = window::get_current_window()
+                                    .map(|w| w.app == info.app && w.title == info.title)
+                                    .unwrap_or(false);
+                                still_same.then_some((engine, wid))
+                            })
+                        };
+                        if let Some((engine, wid)) = ocr_target {
+                            debug!("OCR window_id={} for {}", wid, info.app);
+                            if let Some(raw_ocr) = engine.capture_and_ocr_window(Some(wid)) {
+                                let full_text = privacy_filter.scrub_text(&raw_ocr.full_text);
+                                drop(raw_ocr.full_text);
+                                let keywords = privacy_filter.scrub_keywords(&raw_ocr.keywords);
+                                if !keywords.is_empty() {
+                                    let kw: Vec<serde_json::Value> =
+                                        keywords.into_iter().map(Into::into).collect();
                                     data.insert("ocr_keywords".into(), kw.into());
                                 }
                                 // Run LLM summarization with app context.
@@ -442,7 +456,7 @@ fn main() {
                                 if let Some(ref llm) = _llm_client {
                                     llm_cache.evict_if_needed();
                                     let content_hash = llm_cache::LlmCache::hash_content(
-                                        &ocr_result.full_text,
+                                        &full_text,
                                     );
 
                                     let summary = if let Some(cached) =
@@ -451,7 +465,7 @@ fn main() {
                                         debug!("LLM cache hit for {}", info.app);
                                         Some(cached)
                                     } else if let Some(fresh) = llm.summarize_ocr_with_context(
-                                        &ocr_result.full_text,
+                                        &full_text,
                                         &info.app,
                                         &effective_title,
                                     ) {
@@ -467,15 +481,15 @@ fn main() {
                                     };
 
                                     if let Some(summary) = summary {
-                                        if let Some(s) = summary.summary {
+                                        let scrub = |s: String| privacy_filter.scrub_text(&s);
+                                        if let Some(s) = summary.summary.map(scrub) {
                                             data.insert("ocr_summary".into(), s.into());
                                         }
-                                        if let Some(c) = summary.client {
+                                        if let Some(c) = summary.client.map(scrub) {
                                             data.insert("ocr_client".into(), c.into());
                                         }
-                                        if let Some(p) = summary.project {
+                                        if let Some(p) = summary.project.map(scrub) {
                                             data.insert("ocr_project".into(), p.into());
-                                        }
                                         }
                                     }
                                 }
@@ -511,7 +525,7 @@ fn main() {
                         // Send volatile data to snapshot bucket (once per enrichment cycle)
                         if !volatile.is_empty() {
                             volatile.insert("app".into(), info.app.clone().into());
-                            volatile.insert("title".into(), info.title.clone().into());
+                            volatile.insert("title".into(), safe.title.clone().into());
                             let snap_event = Event {
                                 timestamp: Utc::now(),
                                 duration: 0.0,
@@ -533,7 +547,7 @@ fn main() {
                         debug!(
                             "Enriched: {} - {}",
                             info.app,
-                            &info.title[..info.title.len().min(50)]
+                            truncate_chars(&safe.title, 50)
                         );
                     }
                 }
@@ -563,6 +577,7 @@ fn main() {
                 let mut idle_detector = idle::IdleDetector::new(config.smart_capture.idle_threshold);
                 let sleep_ms = (config.watcher.heartbeat_interval * 1000.0) as u64;
                 let pulsetime = config.watcher.pulsetime;
+                let privacy_filter = privacy::PrivacyFilter::new(&config.privacy);
 
                 while running.load(Ordering::SeqCst) {
                     // Check idle
@@ -598,7 +613,7 @@ fn main() {
                         debug!(
                             "Window: {} - {}",
                             window.app,
-                            &window.title[..window.title.len().min(50)]
+                            truncate_chars(&window.title, 50)
                         );
                     }
 
@@ -636,7 +651,7 @@ fn main() {
 
                     // The heartbeat path can run before enrichment completes. Apply the
                     // same privacy policy here so that fast/basic events cannot bypass it.
-                    if !privacy::apply_privacy_filters(&mut data, &config.privacy) {
+                    if !privacy_filter.apply_to_event(&mut data) {
                         last_window = Some(current_key);
                         thread::sleep(Duration::from_millis(sleep_ms));
                         continue;
@@ -714,7 +729,16 @@ fn flatten_value(key: &str, v: serde_json::Value) -> serde_json::Value {
     }
 }
 
+/// First `max` characters of `s` (byte slicing panics inside multi-byte chars).
+fn truncate_chars(s: &str, max: usize) -> &str {
+    match s.char_indices().nth(max) {
+        Some((i, _)) => &s[..i],
+        None => s,
+    }
+}
+
 /// Build event data with cheap enrichment (no network/OCR).
+/// Callers must run `PrivacyFilter::apply_to_event` on the result.
 /// Includes category and document context so the first heartbeat after
 /// a window change has enough fields to merge with later enriched heartbeats.
 fn quick_enriched_data(window: &WindowInfo) -> serde_json::Map<String, serde_json::Value> {
