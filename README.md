@@ -131,6 +131,22 @@ Volatile fields (OCR keywords, file activity, OS events) go to a separate snapsh
 | `ocr_keywords` | OCR engine | Keywords from screen text (snapshot bucket) |
 | `ocr_summary`, `ocr_client`, `ocr_project` | LLM (Ollama) | Extracted context from OCR text (snapshot bucket) |
 
+### Joining the two buckets in a query
+
+aw-server-rust 0.14 adds `merge_subwatcher_fields(base, sub, keys)`, which splits base events at the sub-watcher's boundaries and copies the listed fields onto each slice. Use it to see snapshot fields on the main timeline, for example in the web UI's Query view:
+
+```
+base = query_bucket("aw-watcher-enhanced_<hostname>");
+snap = query_bucket("aw-watcher-enhanced_snapshot_<hostname>");
+RETURN = merge_subwatcher_fields(base, snap, ["ocr_summary", "ocr_keywords"]);
+```
+
+The optional fourth argument is `"base_wins"` (default) or `"sub_wins"` for fields present in both.
+
+### Servers with an API key
+
+ActivityWatch 0.14 can require an API key (`[auth] api_key` in aw-server-rust's `config.toml`). The watcher reads that key from the local server's config, the same way the official clients do, and sends it as `Authorization: Bearer <key>`. Set `AW_API_KEY` to override it.
+
 ## Command Line
 
 ```bash

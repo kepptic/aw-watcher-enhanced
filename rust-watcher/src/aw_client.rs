@@ -17,6 +17,65 @@ pub enum AwError {
     Http(#[from] reqwest::Error),
     #[error("JSON error: {0}")]
     Json(#[from] serde_json::Error),
+    #[error("aw-server returned {status}: {body}")]
+    Status { status: u16, body: String },
+}
+
+/// Turn a non-success response into `AwError::Status`, keeping the server's
+/// message (aw-server explains rejected heartbeats and missing API keys).
+fn check(resp: reqwest::blocking::Response) -> Result<reqwest::blocking::Response, AwError> {
+    let status = resp.status();
+    if status.is_success() {
+        return Ok(resp);
+    }
+    let body: String = resp.text().unwrap_or_default().chars().take(300).collect();
+    Err(AwError::Status { status: status.as_u16(), body })
+}
+
+/// Candidate aw-server-rust config files for the local server, in the order
+/// the official Python aw-client reads them.
+fn server_config_candidates(testing: bool) -> Vec<std::path::PathBuf> {
+    let Some(base) = dirs::config_dir() else {
+        return Vec::new();
+    };
+    if testing {
+        vec![
+            base.join("activitywatch-testing").join("aw-server-rust").join("config.toml"),
+            base.join("activitywatch").join("aw-server-rust").join("config-testing.toml"),
+        ]
+    } else {
+        vec![base.join("activitywatch").join("aw-server-rust").join("config.toml")]
+    }
+}
+
+/// `[auth] api_key` from a server config, if set and its port matches.
+fn api_key_from_config(text: &str, port: u16, default_port: u16) -> Option<String> {
+    let value: toml::Value = toml::from_str(text).ok()?;
+    let configured_port = match value.get("port") {
+        Some(toml::Value::Integer(p)) => *p,
+        Some(toml::Value::String(s)) => s.trim().parse().ok()?,
+        _ => i64::from(default_port),
+    };
+    if configured_port != i64::from(port) {
+        return None;
+    }
+    let key = value.get("auth")?.get("api_key")?.as_str()?.trim();
+    (!key.is_empty()).then(|| key.to_string())
+}
+
+/// API key of the local aw-server-rust (ActivityWatch 0.14+ optional auth).
+/// `AW_API_KEY` wins when set, for servers configured elsewhere.
+fn local_api_key(port: u16, testing: bool) -> Option<String> {
+    if let Ok(k) = std::env::var("AW_API_KEY") {
+        let k = k.trim().to_string();
+        if !k.is_empty() {
+            return Some(k);
+        }
+    }
+    server_config_candidates(testing).into_iter().find_map(|path| {
+        let text = std::fs::read_to_string(&path).ok()?;
+        api_key_from_config(&text, port, port)
+    })
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -53,9 +112,22 @@ impl AwClient {
         let base_url = format!("http://127.0.0.1:{}", port);
         let hostname = gethostname::gethostname().to_string_lossy().to_string();
 
+        let mut headers = reqwest::header::HeaderMap::new();
+        if let Some(key) = local_api_key(port, testing) {
+            match reqwest::header::HeaderValue::from_str(&format!("Bearer {key}")) {
+                Ok(mut v) => {
+                    v.set_sensitive(true);
+                    headers.insert(reqwest::header::AUTHORIZATION, v);
+                    log::info!("Using aw-server API key from local server config");
+                }
+                Err(_) => log::warn!("aw-server API key has invalid characters; not sent"),
+            }
+        }
+
         let client = Client::builder()
             .timeout(Duration::from_secs(30))
             .connect_timeout(Duration::from_secs(5))
+            .default_headers(headers)
             .build()?;
 
         Ok(Self {
@@ -80,13 +152,11 @@ impl AwClient {
 
         let resp = self.client.post(&url).json(&bucket).send()?;
         // 304 = already exists, which is fine
-        if resp.status().is_success() || resp.status().as_u16() == 304 {
-            Ok(())
-        } else {
-            // Try to get error text but don't fail on that
-            resp.error_for_status()?;
-            Ok(())
+        if resp.status().as_u16() == 304 {
+            return Ok(());
         }
+        check(resp)?;
+        Ok(())
     }
 
     /// Send a heartbeat event. The server merges events within `pulsetime` seconds.
@@ -100,7 +170,14 @@ impl AwClient {
             "{}/api/0/buckets/{}/heartbeat?pulsetime={}",
             self.base_url, bucket_id, pulsetime
         );
-        self.client.post(&url).json(event).send()?.error_for_status()?;
+        // aw-server 0.14 rejects negative durations and non-finite pulsetimes.
+        if !pulsetime.is_finite() || pulsetime < 0.0 || !event.duration.is_finite() || event.duration < 0.0 {
+            return Err(AwError::Status {
+                status: 0,
+                body: format!("not sent: duration {} / pulsetime {pulsetime}", event.duration),
+            });
+        }
+        check(self.client.post(&url).json(event).send()?)?;
         Ok(())
     }
 
@@ -108,7 +185,7 @@ impl AwClient {
     #[allow(dead_code)]
     pub fn get_buckets(&self) -> Result<HashMap<String, serde_json::Value>, AwError> {
         let url = format!("{}/api/0/buckets/", self.base_url);
-        let resp = self.client.get(&url).send()?.error_for_status()?;
+        let resp = check(self.client.get(&url).send()?)?;
         Ok(resp.json()?)
     }
 
@@ -123,7 +200,7 @@ impl AwClient {
             "{}/api/0/buckets/{}/events?limit={}",
             self.base_url, bucket_id, limit
         );
-        let resp = self.client.get(&url).send()?.error_for_status()?;
+        let resp = check(self.client.get(&url).send()?)?;
         Ok(resp.json()?)
     }
 
@@ -131,5 +208,28 @@ impl AwClient {
     pub fn is_alive(&self) -> bool {
         let url = format!("{}/api/0/info", self.base_url);
         self.client.get(&url).send().is_ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn api_key_read_when_port_matches() {
+        let cfg = "port = 5600\n[auth]\napi_key = \"abc123\"\n";
+        assert_eq!(api_key_from_config(cfg, 5600, 5600).as_deref(), Some("abc123"));
+        assert_eq!(api_key_from_config(cfg, 5666, 5666), None);
+    }
+
+    #[test]
+    fn api_key_default_port_and_missing_or_empty() {
+        assert_eq!(
+            api_key_from_config("[auth]\napi_key = \"k\"\n", 5600, 5600).as_deref(),
+            Some("k")
+        );
+        assert_eq!(api_key_from_config("[auth]\napi_key = \"  \"\n", 5600, 5600), None);
+        assert_eq!(api_key_from_config("port = 5600\n", 5600, 5600), None);
+        assert_eq!(api_key_from_config("not toml [[[", 5600, 5600), None);
     }
 }
