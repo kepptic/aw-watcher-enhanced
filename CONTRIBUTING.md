@@ -128,7 +128,7 @@ aw-watcher-enhanced/
 │   │   ├── main.rs          # Entry point, heartbeat + enrichment threads
 │   │   ├── aw_client.rs     # ActivityWatch REST API client
 │   │   ├── window.rs        # Window capture (macOS AX, Win32, X11)
-│   │   ├── ocr.rs           # OCR via ScreenCaptureKit + Apple Vision
+│   │   ├── ocr.rs           # OCR via CoreGraphics capture + Apple Vision
 │   │   ├── llm.rs           # Ollama LLM integration
 │   │   ├── config.rs        # TOML configuration management
 │   │   ├── categorizer.rs   # Activity categorization rules
@@ -136,6 +136,7 @@ aw-watcher-enhanced/
 │   │   ├── browser.rs       # Browser URL merge from aw-watcher-web
 │   │   ├── ide_merger.rs    # VS Code watcher data merge
 │   │   ├── meeting.rs       # Meeting detection
+│   │   ├── av_devices.rs    # Mic owner (Core Audio) + camera in use (CoreMediaIO)
 │   │   ├── idle.rs          # Idle detection (IOKit, GetLastInputInfo)
 │   │   ├── privacy.rs       # Privacy filtering and redaction
 │   │   ├── file_tracker.rs  # File system activity monitoring

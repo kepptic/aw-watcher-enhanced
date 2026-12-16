@@ -13,7 +13,7 @@ cd installer/macos
 
 ## Requirements
 
-- **macOS 12+** (Monterey or later, for ScreenCaptureKit OCR)
+- **macOS 12+** (Monterey or later); meeting detection from the microphone owner needs **macOS 14.2+** (older systems fall back to window-title heuristics)
 - **Rust toolchain** (1.75+) for building from source
 - **ActivityWatch** installed and running
 

@@ -97,21 +97,21 @@ enabled = true
 merge_with_window = true
 
 [privacy]
-exclude_apps = ["1Password", "Keychain Access"]
-exclude_titles = [".*[Pp]assword.*", ".*[Pp]rivate.*"]
+exclude_apps = ["1Password", "Keychain Access", "KeePass", "LastPass", "Bitwarden"]
+exclude_titles = [".*[Pp]assword.*", ".*[Pp]rivate.*", ".*[Ss]ecret.*"]
+exclude_urls = [".*bank.*", ".*paypal.*"]
 ```
 
 ## Features
 
 - **Window tracking** — app name, title, category via AXUIElement API
-- **OCR** — focused-window capture via ScreenCaptureKit + Apple Vision
+- **OCR** — focused-window capture via CoreGraphics + Apple Vision (skipped for redacted or unverified windows)
 - **LLM enrichment** — Ollama-powered keyword/project/client extraction
 - **Document context** — file, project, language from IDE titles
 - **Browser integration** — URL merge from aw-watcher-web extension
 - **Remote Desktop detection** — Microsoft Remote Desktop, AnyDesk, TeamViewer, etc.
-- **Meeting detection** — Zoom, Teams, 8x8, WebEx context awareness
+- **Meeting detection** — which app holds the microphone (Zoom, Teams, Webex, Slack, FaceTime, browser calls…), plus camera in use; macOS 14.2+, title heuristics on older systems
 - **IT management** — Datto RMM, ConnectWise, NinjaOne client extraction
-- **Calendar integration** — EventKit current meeting detection
 - **Snapshot bucket** — volatile OCR/LLM data separated for clean timeline
 
 ## Uninstall

@@ -57,7 +57,7 @@ check_requirements() {
     RUST_VERSION=$(rustc --version | cut -d' ' -f2)
     success "Rust $RUST_VERSION found"
 
-    # Check macOS version (need 12+ for ScreenCaptureKit)
+    # Check macOS version (need 12+; mic-owner meeting detection needs 14.2+)
     MACOS_VERSION=$(sw_vers -productVersion)
     success "macOS $MACOS_VERSION"
 
@@ -178,8 +178,9 @@ enabled = true
 merge_with_window = true
 
 [privacy]
-exclude_apps = ["1Password", "Keychain Access"]
-exclude_titles = [".*[Pp]assword.*", ".*[Pp]rivate.*"]
+exclude_apps = ["1Password", "Keychain Access", "KeePass", "LastPass", "Bitwarden"]
+exclude_titles = [".*[Pp]assword.*", ".*[Pp]rivate.*", ".*[Ss]ecret.*"]
+exclude_urls = [".*bank.*", ".*paypal.*"]
 TOML
         success "Created config: $CONFIG_DIR/config.toml"
     else
