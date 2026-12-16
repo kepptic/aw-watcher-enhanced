@@ -1,3 +1,4 @@
+mod av_devices;
 mod aw_client;
 mod browser;
 mod categorizer;
@@ -394,26 +395,20 @@ fn main() {
 
                         // Meeting detection
                         if config.meeting.enabled {
-                            let (in_meeting, platform) = meeting_detector.detect(
+                            let m = meeting_detector.detect(
                                 &info.app,
                                 derive_window_title,
                                 &url,
                                 config.meeting.detect_subprocess,
                             );
-                            if in_meeting {
+                            if m.in_meeting {
                                 data.insert("in_meeting".into(), true.into());
-                                data.insert("meeting_app".into(), platform.into());
-
-                                // NOTE: "audio_active" is a broader signal than
-                                // mic-only on macOS. It reflects speaker use or
-                                // an active voice-call daemon, since per-process
-                                // mic detection requires TCC/private APIs.
-                                let (camera, audio) = meeting::detect_camera_mic();
-                                if camera {
+                                data.insert("meeting_app".into(), m.platform.into());
+                                if m.camera_active {
                                     data.insert("camera_active".into(), true.into());
                                 }
-                                if audio {
-                                    data.insert("audio_active".into(), true.into());
+                                if m.mic_active {
+                                    data.insert("mic_active".into(), true.into());
                                 }
                             }
                         }

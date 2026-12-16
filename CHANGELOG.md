@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+- **Meeting detection uses the microphone owner** (macOS 14.2+): Core Audio's per-process input state names the call app, so calls are detected whatever window is focused, browser calls included. Music playback, background apps and dictation/assistant apps no longer count; 15 s start / 30 s end smoothing.
+- `audio_active` is replaced by `mic_active` (the call app holds the microphone).
+- Camera detection via CoreMediaIO works on Apple Silicon.
+- Privacy: the filter runs once on raw inputs and every field is derived from the filtered values; OCR text, keywords and LLM output are scrubbed; OCR never falls back to full-screen capture. Contributed in part by Brandon Price (#2).
+
+### Fixed
+- README described features that were not implemented (#1).
+- Crash when logging window titles with multi-byte characters.
+
 ## [1.0.0] - 2026-04-14
 
 ### Changed

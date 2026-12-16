@@ -12,7 +12,7 @@ A native Rust [ActivityWatch](https://activitywatch.net/) watcher that enriches 
 - **Window Tracking** — App name and window title via platform-native APIs (macOS Accessibility, Win32; Linux via xdotool, experimental)
 - **Browser URL Merging** — Merges URL and domain from aw-watcher-web into browser events so you know exactly which page you were on
 - **Document Context** — Parses file name, project, language, and doc type from IDE and editor window titles
-- **Meeting Detection** — Detects active meetings in Zoom, Teams, Google Meet, WebEx, Slack huddles, and more
+- **Meeting Detection** — On macOS 14.2+, detects calls from which app is using the microphone (Core Audio), whatever window is focused: Teams, Zoom, WebEx, 8x8, Slack huddles, Discord, FaceTime, and browser calls (Google Meet, Teams web, …). Music playback and dictation/assistant apps (Claude, ChatGPT, Siri, Wispr, Superwhisper) don't count. Calls start after 15 s of mic use and end 30 s after release. Camera use via CoreMediaIO. Older macOS and Windows fall back to app/title heuristics
 - **IDE Integration** — Merges VS Code watcher data (file, project, language, terminal sessions)
 - **AI Assistant Detection** — Identifies Claude Code, GitHub Copilot, Aider, and Cursor usage
 - **IT Client Extraction** — Detects client/tenant context from Datto RMM, ConnectWise, NinjaOne, Autotask URLs
@@ -122,7 +122,8 @@ Volatile fields (OCR keywords, file activity, OS events) go to a separate snapsh
 | `category` | Rule engine | Activity category (Work/Development/Coding, etc.) |
 | `doc_file`, `doc_project`, `doc_type`, `doc_ext` | Title parser | Parsed document context from window title |
 | `url`, `domain` | aw-watcher-web merge | Browser URL data (when browser is active) |
-| `in_meeting`, `meeting_app` | Meeting detector | Whether user is in a video/voice call |
+| `in_meeting`, `meeting_app` | Meeting detector | Whether user is in a video/voice call, and which app |
+| `mic_active`, `camera_active` | Meeting detector | The call app holds the microphone; a camera is streaming (only set during a meeting) |
 | `ai_assistant` | AI detector | Claude Code, GitHub Copilot, Aider, or Cursor |
 | `it_client`, `it_tool` | URL parser | Client/tenant from IT management tool URLs |
 | `remote_host` | Title parser | Remote host from RDP/remote desktop sessions |
