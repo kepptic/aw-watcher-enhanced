@@ -12,14 +12,18 @@ pub struct WindowInfo {
     pub title: String,
 }
 
-/// Get the CGWindowID of the frontmost/focused window (macOS only).
-/// Used to capture just the focused window for OCR instead of the full screen.
-pub fn get_focused_window_id() -> Option<u32> {
+/// CGWindowID of the window `info` describes, if it is still focused
+/// (macOS only). OCR captures exactly this window, the one the privacy
+/// filter checked.
+pub fn window_id_for(info: &WindowInfo) -> Option<u32> {
     #[cfg(target_os = "macos")]
-    return macos::get_focused_window_id();
+    return macos::window_id_for(info);
 
     #[cfg(not(target_os = "macos"))]
-    None
+    {
+        let _ = info;
+        None
+    }
 }
 
 /// Get the currently focused window (app name + title).
@@ -63,6 +67,25 @@ mod macos {
             value: *mut *mut c_void,
         ) -> i32; // AXError
         fn CFRelease(cf: *const c_void);
+        fn AXUIElementGetPid(element: *mut c_void, pid: *mut i32) -> i32;
+    }
+
+    /// Name and pid of the AX focused application.
+    fn ax_focused_app() -> Option<(String, i32)> {
+        unsafe {
+            let system_wide = AXUIElementCreateSystemWide();
+            if system_wide.is_null() {
+                return None;
+            }
+            let app = ax_get_element(system_wide, "AXFocusedApplication");
+            CFRelease(system_wide);
+            let app = app?;
+            let name = ax_get_string(app, "AXTitle").unwrap_or_default();
+            let mut pid: i32 = 0;
+            let err = AXUIElementGetPid(app, &mut pid);
+            CFRelease(app);
+            (err == AX_ERROR_SUCCESS && pid > 0).then_some((name, pid))
+        }
     }
 
     // AXError codes
@@ -255,9 +278,25 @@ mod macos {
         }
     }
 
-    /// Get the CGWindowID of the focused window using CGWindowListCopyWindowInfo.
-    /// Finds the frontmost window of the frontmost app by matching PID.
-    pub fn get_focused_window_id() -> Option<u32> {
+    /// CGWindowID of the window described by `info`: a normal-layer window of
+    /// the AX focused app (checked to be `info.app`), preferring the one whose
+    /// name equals `info.title`. `None` when focus moved or nothing matches.
+    pub fn window_id_for(info: &WindowInfo) -> Option<u32> {
+        let (name, pid) = ax_focused_app()?;
+        if name != info.app {
+            return None;
+        }
+        let windows = layer0_windows_of(pid);
+        // Window names are readable only with Screen Recording permission,
+        // which OCR needs anyway. Require an exact match; never guess.
+        windows
+            .iter()
+            .find(|(_, n)| !n.is_empty() && *n == info.title)
+            .map(|(wid, _)| *wid)
+    }
+
+    /// On-screen normal-layer windows of `pid`, front to back: (id, name).
+    fn layer0_windows_of(pid: i32) -> Vec<(u32, String)> {
         use core_foundation::base::TCFType;
         use core_foundation::string::CFString;
 
@@ -265,127 +304,81 @@ mod macos {
         extern "C" {
             fn CGWindowListCopyWindowInfo(option: u32, relative_to: u32) -> *const c_void;
         }
-
         #[link(name = "objc", kind = "dylib")]
         extern "C" {
-            fn objc_getClass(name: *const u8) -> *const c_void;
             fn sel_registerName(name: *const u8) -> *const c_void;
         }
         extern "C" {
             fn objc_msgSend();
         }
-
-        type MsgSend0 = unsafe extern "C" fn(*const c_void, *const c_void) -> *const c_void;
-        type MsgSend1Ptr =
+        type Send0 = unsafe extern "C" fn(*const c_void, *const c_void) -> *const c_void;
+        type Send1Ptr =
             unsafe extern "C" fn(*const c_void, *const c_void, *const c_void) -> *const c_void;
-        type MsgSend1Usize =
+        type Send1Usize =
             unsafe extern "C" fn(*const c_void, *const c_void, usize) -> *const c_void;
+        type SendI32 = unsafe extern "C" fn(*const c_void, *const c_void) -> i32;
 
+        let mut out = Vec::new();
         unsafe {
+            let pool = create_autorelease_pool();
             let msg = objc_msgSend as *const c_void;
-            let send0: MsgSend0 = std::mem::transmute(msg);
-            let send1p: MsgSend1Ptr = std::mem::transmute(msg);
-            let send1u: MsgSend1Usize = std::mem::transmute(msg);
+            let send0: Send0 = std::mem::transmute(msg);
+            let send1p: Send1Ptr = std::mem::transmute(msg);
+            let send1u: Send1Usize = std::mem::transmute(msg);
+            let send_i32: SendI32 = std::mem::transmute(msg);
 
-            // Get the PID of the frontmost app
-            let workspace = send0(
-                objc_getClass(b"NSWorkspace\0".as_ptr()),
-                sel_registerName(b"sharedWorkspace\0".as_ptr()),
-            );
-            if workspace.is_null() {
-                return None;
-            }
-            let front_app = send0(
-                workspace,
-                sel_registerName(b"frontmostApplication\0".as_ptr()),
-            );
-            if front_app.is_null() {
-                return None;
-            }
-            // processIdentifier returns pid_t (i32)
-            type MsgSendInt = unsafe extern "C" fn(*const c_void, *const c_void) -> i32;
-            let send_int: MsgSendInt = std::mem::transmute(msg);
-            let front_pid = send_int(
-                front_app,
-                sel_registerName(b"processIdentifier\0".as_ptr()),
-            );
-            if front_pid <= 0 {
-                return None;
-            }
+            // kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements
+            let list = CGWindowListCopyWindowInfo(17, 0);
+            if !list.is_null() {
+                let sel_count = sel_registerName(b"count\0".as_ptr());
+                let sel_at = sel_registerName(b"objectAtIndex:\0".as_ptr());
+                let sel_key = sel_registerName(b"objectForKey:\0".as_ptr());
+                let sel_int = sel_registerName(b"intValue\0".as_ptr());
+                let key_pid = CFString::new("kCGWindowOwnerPID");
+                let key_wid = CFString::new("kCGWindowNumber");
+                let key_layer = CFString::new("kCGWindowLayer");
+                let key_name = CFString::new("kCGWindowName");
+                let get = |dict: *const c_void, key: &CFString| {
+                    send1p(dict, sel_key, key.as_concrete_TypeRef() as *const c_void)
+                };
 
-            // kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements = 1 | 16 = 17
-            let window_list = CGWindowListCopyWindowInfo(17, 0);
-            if window_list.is_null() {
-                return None;
-            }
-
-            let count = send0(window_list as _, sel_registerName(b"count\0".as_ptr())) as usize;
-
-            let key_pid = CFString::new("kCGWindowOwnerPID");
-            let key_wid = CFString::new("kCGWindowNumber");
-            let key_layer = CFString::new("kCGWindowLayer");
-
-            let mut result = None;
-
-            for i in 0..count {
-                let dict = send1u(
-                    window_list as _,
-                    sel_registerName(b"objectAtIndex:\0".as_ptr()),
-                    i,
-                );
-                if dict.is_null() {
-                    continue;
-                }
-
-                // Get window owner PID
-                let pid_val = send1p(
-                    dict,
-                    sel_registerName(b"objectForKey:\0".as_ptr()),
-                    key_pid.as_concrete_TypeRef() as *const c_void,
-                );
-                if pid_val.is_null() {
-                    continue;
-                }
-                type MsgSendI32 = unsafe extern "C" fn(*const c_void, *const c_void) -> i32;
-                let send_i32: MsgSendI32 = std::mem::transmute(msg);
-                let pid = send_i32(pid_val, sel_registerName(b"intValue\0".as_ptr()));
-                if pid != front_pid {
-                    continue;
-                }
-
-                // Check window layer (0 = normal window)
-                let layer_val = send1p(
-                    dict,
-                    sel_registerName(b"objectForKey:\0".as_ptr()),
-                    key_layer.as_concrete_TypeRef() as *const c_void,
-                );
-                if !layer_val.is_null() {
-                    let layer = send_i32(layer_val, sel_registerName(b"intValue\0".as_ptr()));
-                    if layer != 0 {
+                let count = send0(list, sel_count) as usize;
+                for i in 0..count {
+                    let dict = send1u(list, sel_at, i);
+                    if dict.is_null() {
                         continue;
                     }
+                    let pid_val = get(dict, &key_pid);
+                    if pid_val.is_null() || send_i32(pid_val, sel_int) != pid {
+                        continue;
+                    }
+                    let layer_val = get(dict, &key_layer);
+                    if layer_val.is_null() || send_i32(layer_val, sel_int) != 0 {
+                        continue;
+                    }
+                    let wid_val = get(dict, &key_wid);
+                    if wid_val.is_null() {
+                        continue;
+                    }
+                    let wid = send_i32(wid_val, sel_int);
+                    if wid <= 0 {
+                        continue;
+                    }
+                    let name_val = get(dict, &key_name);
+                    let name = if name_val.is_null() {
+                        String::new()
+                    } else {
+                        CFString::wrap_under_get_rule(name_val as _).to_string()
+                    };
+                    out.push((wid as u32, name));
                 }
-
-                // Get window ID
-                let wid_val = send1p(
-                    dict,
-                    sel_registerName(b"objectForKey:\0".as_ptr()),
-                    key_wid.as_concrete_TypeRef() as *const c_void,
-                );
-                if wid_val.is_null() {
-                    continue;
-                }
-                let wid = send_i32(wid_val, sel_registerName(b"intValue\0".as_ptr()));
-                if wid > 0 {
-                    result = Some(wid as u32);
-                    break; // First normal-layer window of the frontmost app
-                }
+                CFRelease(list);
             }
-
-            CFRelease(window_list);
-            result
+            drain_autorelease_pool(pool);
         }
+        out
     }
+
 }
 
 // ─── Windows ─────────────────────────────────────────────────────────────────
@@ -501,5 +494,14 @@ mod tests {
         };
         let b = a.clone();
         assert_eq!(a, b);
+    }
+
+    /// Manual probe: `cargo test window_probe -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn window_probe() {
+        let w = get_current_window();
+        println!("window={:?}", w.as_ref().map(|w| (&w.app, w.title.len())));
+        println!("window_id={:?}", w.as_ref().and_then(window_id_for));
     }
 }

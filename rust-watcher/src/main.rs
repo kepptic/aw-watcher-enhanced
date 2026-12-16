@@ -446,11 +446,14 @@ fn main() {
                             None
                         } else {
                             ocr_engine.as_mut().and_then(|engine| {
-                                let wid = window::get_focused_window_id()?;
                                 let still_same = window::get_current_window()
                                     .map(|w| w.app == info.app && w.title == info.title)
                                     .unwrap_or(false);
-                                still_same.then_some((engine, wid))
+                                if !still_same {
+                                    return None;
+                                }
+                                let wid = window::window_id_for(&info)?;
+                                Some((engine, wid))
                             })
                         };
                         if let Some((engine, wid)) = ocr_target {
