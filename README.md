@@ -9,24 +9,24 @@ A native Rust [ActivityWatch](https://activitywatch.net/) watcher that enriches 
 ## Features
 
 ### Core Enrichment
-- **Window Tracking** — App name and window title via platform-native APIs (macOS Accessibility, Win32, X11)
+- **Window Tracking** — App name and window title via platform-native APIs (macOS Accessibility, Win32; Linux via xdotool, experimental)
 - **Browser URL Merging** — Merges URL and domain from aw-watcher-web into browser events so you know exactly which page you were on
 - **Document Context** — Parses file name, project, language, and doc type from IDE and editor window titles
-- **Meeting Detection** — Detects active meetings in Zoom, Teams, Google Meet, 8x8, WebEx, Slack huddles, and more
+- **Meeting Detection** — Detects active meetings in Zoom, Teams, Google Meet, WebEx, Slack huddles, and more
 - **IDE Integration** — Merges VS Code watcher data (file, project, language, terminal sessions)
 - **AI Assistant Detection** — Identifies Claude Code, GitHub Copilot, Aider, and Cursor usage
 - **IT Client Extraction** — Detects client/tenant context from Datto RMM, ConnectWise, NinjaOne, Autotask URLs
 - **Remote Desktop Detection** — Identifies RDP, TeamViewer, AnyDesk, Parallels, and other remote sessions
 
 ### Smart Capture
-- **Focused-Window OCR** — Captures and OCRs only the focused window (not full screen) via ScreenCaptureKit + Apple Vision
+- **Focused-Window OCR** — Captures and OCRs only the focused window (not full screen) via CoreGraphics window capture + Apple Vision
 - **LLM Summarization** — Local Ollama model extracts keywords, client, project, and summary from OCR text
 - **Idle Detection** — Skips heartbeats when user is inactive (IOKit HID on macOS, GetLastInputInfo on Windows)
 - **Dual-Bucket Architecture** — Stable fields (app, title, category) go to the main bucket for clean heartbeat merging; volatile fields (OCR, file activity) go to a separate snapshot bucket
 
 ### Analysis
 - **Activity Categorization** — Automatically categorizes activities into a hierarchy (Work/Development/Coding, Communication/Email, etc.)
-- **Privacy Controls** — Configurable app/title/URL exclusions, auto-excluded password managers, optional PII redaction
+- **Privacy Controls** — Configurable app/title/URL exclusions, auto-excluded password managers, PII scrubbing of OCR text
 
 ## Installation
 
@@ -40,7 +40,7 @@ cd aw-watcher-enhanced/installer/macos
 ./install.sh --prebuilt  # Skip compilation, use existing binary
 ```
 
-The installer compiles the Rust binary, copies it to `/usr/local/bin`, creates a default config, and registers with aw-qt. Restart ActivityWatch to activate.
+The installer compiles the Rust binary, copies it to `/usr/local/bin` (macOS) or `%LOCALAPPDATA%\Programs\activitywatch` (Windows), creates a default config, and registers with aw-qt. Restart ActivityWatch to activate.
 
 ### macOS (manual)
 
@@ -68,7 +68,7 @@ See [installer/macos/README.md](installer/macos/README.md) or [installer/README.
 
 - **Rust toolchain** (1.75+) for building from source ([rustup.rs](https://rustup.rs))
 - **ActivityWatch** running ([download](https://activitywatch.net/downloads/))
-- **macOS 12+** (Monterey, for ScreenCaptureKit OCR) or **Windows 10/11**
+- **macOS 12+** (Monterey) or **Windows 10/11**
 
 ### Optional
 - **Ollama** for LLM-powered OCR summarization ([download](https://ollama.ai/)) — default model: `gemma4:e2b`
@@ -126,7 +126,7 @@ Volatile fields (OCR keywords, file activity, OS events) go to a separate snapsh
 | `ai_assistant` | AI detector | Claude Code, GitHub Copilot, Aider, or Cursor |
 | `it_client`, `it_tool` | URL parser | Client/tenant from IT management tool URLs |
 | `remote_host` | Title parser | Remote host from RDP/remote desktop sessions |
-| `ide_file`, `ide_project`, `ide_language` | VS Code watcher | IDE context merged from aw-watcher-vscode |
+| `ide_file`, `ide_project`, `ide_language`, `ide_active_terminal` | VS Code watcher | IDE context merged from aw-watcher-vscode |
 | `ocr_keywords` | OCR engine | Keywords from screen text (snapshot bucket) |
 | `ocr_summary`, `ocr_client`, `ocr_project` | LLM (Ollama) | Extracted context from OCR text (snapshot bucket) |
 
@@ -158,8 +158,6 @@ min_ocr_interval = 5.0     # Min seconds between OCR captures
 
 [ocr]
 enabled = true
-engine = "auto"
-extract_mode = "keywords"
 max_keywords = 20
 
 [llm]
@@ -169,36 +167,42 @@ timeout = 10.0
 
 [browser]
 enabled = true
-merge_with_window = true
 
 [meeting]
 enabled = true
 detect_subprocess = true
 
 [privacy]
-exclude_apps = ["1Password", "Keychain Access"]
-exclude_titles = [".*[Pp]assword.*", ".*[Pp]rivate.*"]
+exclude_apps = ["1Password.exe", "KeePass.exe", "LastPass.exe", "Bitwarden.exe"]  # ".exe" is optional on macOS
+exclude_titles = [".*[Pp]assword.*", ".*[Pp]rivate.*", ".*[Ss]ecret.*"]
+exclude_urls = [".*bank.*", ".*paypal.*"]
+redact_patterns = []       # OCR lines/keywords matching these are dropped
+redact_emails = false
+redact_phones = false
 ```
+
+Other keys in the generated `config.toml` (`ocr.trigger`, `smart_capture.ocr_diff`, `remote_desktop_*`, `categorization.enabled`, etc.) are reserved and currently have no effect.
 
 ## OCR Engines
 
 | Platform | Engine | Notes |
 |----------|--------|-------|
-| macOS | Apple Vision (ScreenCaptureKit) | Captures focused window only, Neural Engine accelerated |
-| Windows | Not yet available | Planned for future release |
+| macOS | Apple Vision (CoreGraphics window capture) | Captures focused window only, Neural Engine accelerated |
+| Windows | Not available | OCR and LLM summarization are macOS-only |
 
 ## Privacy & Security
 
 - **100% Local Processing** - All OCR and LLM runs locally, no cloud APIs
 - **Configurable Exclusions** - Exclude apps, titles, and URLs by pattern
 - **Auto-Exclusions** - Password managers automatically excluded
-- **Content Redaction** - Optional PII redaction (emails, phones, SSNs, credit cards)
+- **Content Redaction** - SSNs and card numbers are always scrubbed from OCR text; emails and phone numbers when `redact_emails` / `redact_phones` are true; lines and keywords matching `redact_patterns` are dropped
+- **Redacted Windows** - A title or URL matching `exclude_titles` / `exclude_urls` is recorded as `[REDACTED]`; OCR and every field derived from it (document, IT client, remote host, IDE) are skipped for that window; category and AI assistant use the app name only
 
 ## Performance
 
 On Apple Silicon (M1/M2/M3/M4):
 - Native Rust binary, ~6.5MB
-- OCR: ~100ms per capture (focused window only via ScreenCaptureKit)
+- OCR: ~100ms per capture (focused window only)
 - LLM: ~2-4s per analysis with gemma4:e2b
 - Memory: ~50-100MB
 - CPU: <5% average
@@ -206,7 +210,7 @@ On Apple Silicon (M1/M2/M3/M4):
 The watcher is designed to be lightweight:
 - Heartbeats merge into continuous events via aw-server's pulse mechanism
 - Skips heartbeats during screen lock (no "unknown" app pollution)
-- Reduces polling when user is idle
+- Skips heartbeats while the user is idle
 - Volatile data (OCR, file activity) separated into snapshot bucket
 
 ## Contributing
