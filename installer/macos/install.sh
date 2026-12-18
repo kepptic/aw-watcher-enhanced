@@ -40,7 +40,7 @@ error() { echo -e "${RED}[ERROR]${NC} $1"; }
 show_header() {
     echo ""
     echo "============================================================"
-    echo "   ActivityWatch Enhanced Watcher v1.0.0 - macOS Installer"
+    echo "   ActivityWatch Enhanced Watcher v1.1.0 - macOS Installer"
     echo "============================================================"
     echo ""
 }

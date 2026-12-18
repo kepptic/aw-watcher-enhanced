@@ -1,7 +1,7 @@
 @echo off
 setlocal EnableDelayedExpansion
 REM ============================================================================
-REM ActivityWatch Enhanced Watcher v1.0.0 - Windows Installer (Rust)
+REM ActivityWatch Enhanced Watcher v1.1.0 - Windows Installer (Rust)
 REM ============================================================================
 REM Compiles the Rust watcher and installs the binary.
 REM
@@ -17,7 +17,7 @@ REM ============================================================================
 
 echo.
 echo ============================================================
-echo   ActivityWatch Enhanced Watcher v1.0.0 - Windows Installer
+echo   ActivityWatch Enhanced Watcher v1.1.0 - Windows Installer
 echo ============================================================
 echo.
 

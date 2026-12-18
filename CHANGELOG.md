@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-18
+
+### Added
+- Sends the aw-server API key (ActivityWatch 0.14 optional auth), read from the local aw-server-rust config; `AW_API_KEY` overrides.
+- README: joining the two buckets with `merge_subwatcher_fields`, and running under the aw-tauri app.
+
 ### Changed
 - **Meeting detection uses the microphone owner** (macOS 14.2+): Core Audio's per-process input state names the call app, so calls are detected whatever window is focused, browser calls included. Music playback, background apps and dictation/assistant apps no longer count; 15 s start / 30 s end smoothing.
 - `audio_active` is replaced by `mic_active` (the call app holds the microphone).
@@ -16,6 +22,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - README described features that were not implemented (#1).
 - Crash when logging window titles with multi-byte characters.
+- OCR captures exactly the window the privacy filter checked, and nothing when it cannot be identified.
+- Window titles were empty when no window-server connection had been opened yet.
+- Server errors are logged with the server's message; heartbeats the server would reject are not sent.
+- Installer config and docs match the current privacy defaults and features.
 
 ## [1.0.0] - 2026-04-14
 
