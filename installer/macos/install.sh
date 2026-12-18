@@ -374,10 +374,14 @@ migrate_bucket_type() {
         pkill -x "$BINARY_NAME" 2>/dev/null || true
 
         # The aw-server-rust holds an exclusive lock, so we need it stopped briefly
+        # Exact process name only (-x), never any command line that mentions it
         local AW_SERVER_PID
-        AW_SERVER_PID=$(pgrep -f "aw-server-rust" || true)
+        AW_SERVER_PID=$(pgrep -x "aw-server-rust" || true)
         if [[ -n "$AW_SERVER_PID" ]]; then
-            kill "$AW_SERVER_PID" 2>/dev/null || true
+            local pid
+            for pid in $AW_SERVER_PID; do
+                kill "$pid" 2>/dev/null || true
+            done
             sleep 1
         fi
 

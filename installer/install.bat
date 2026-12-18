@@ -108,11 +108,12 @@ if exist "%INSTALL_DIR%" (
     copy /Y "%RUST_DIR%\target\release\%BINARY_NAME%" "%INSTALL_DIR%\%BINARY_NAME%" >nul
     echo [OK] Installed to %INSTALL_DIR%\%BINARY_NAME%
 ) else (
+    REM !INSTALL_DIR! (delayed expansion): %INSTALL_DIR% would still be the old value inside this block
     set "INSTALL_DIR=%LOCALAPPDATA%\aw-watcher-enhanced"
-    mkdir "%INSTALL_DIR%" 2>nul
-    copy /Y "%RUST_DIR%\target\release\%BINARY_NAME%" "%INSTALL_DIR%\%BINARY_NAME%" >nul
-    echo [OK] Installed to %INSTALL_DIR%\%BINARY_NAME%
-    echo [WARN] Not in PATH. Add %INSTALL_DIR% to your PATH or use full path.
+    mkdir "!INSTALL_DIR!" 2>nul
+    copy /Y "%RUST_DIR%\target\release\%BINARY_NAME%" "!INSTALL_DIR!\%BINARY_NAME%" >nul
+    echo [OK] Installed to !INSTALL_DIR!\%BINARY_NAME%
+    echo [WARN] Not in PATH. Add !INSTALL_DIR! to your PATH or use full path.
 )
 echo.
 
@@ -189,12 +190,13 @@ set "AW_DB=%LOCALAPPDATA%\activitywatch\aw-server-rust\sqlite.db"
 if exist "%AW_DB%" (
     where sqlite3 >nul 2>&1
     if !errorlevel! equ 0 (
-        for /f "delims=" %%T in ('sqlite3 "%AW_DB%" "SELECT type FROM buckets WHERE name LIKE 'aw-watcher-enhanced_%%';" 2^>nul') do (
+        REM Only the main window bucket: "_" is a LIKE wildcard, so match the type and leave the snapshot bucket alone
+        for /f "delims=" %%T in ('sqlite3 "%AW_DB%" "SELECT type FROM buckets WHERE type='enhanced_window' AND name LIKE 'aw-watcher-enhanced%%' AND name NOT LIKE '%%snapshot%%';" 2^>nul') do (
             if "%%T"=="enhanced_window" (
                 echo [INFO] Migrating bucket type from enhanced_window to currentwindow...
                 taskkill /IM "aw-server-rust.exe" /F >nul 2>&1
                 timeout /t 1 /nobreak >nul
-                sqlite3 "%AW_DB%" "UPDATE buckets SET type='currentwindow' WHERE name LIKE 'aw-watcher-enhanced_%%';" 2>nul
+                sqlite3 "%AW_DB%" "UPDATE buckets SET type='currentwindow' WHERE type='enhanced_window' AND name LIKE 'aw-watcher-enhanced%%' AND name NOT LIKE '%%snapshot%%';" 2>nul
                 if !errorlevel! equ 0 (
                     echo [OK] Bucket type migrated
                 ) else (
