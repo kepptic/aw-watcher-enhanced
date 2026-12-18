@@ -222,10 +222,15 @@ mod tests {
 
     #[test]
     fn test_idle_detector() {
-        let mut detector = IdleDetector::new(3600.0); // High threshold
-        // With a 1-hour threshold, we should not be idle
+        // Infinite threshold: never idle, whatever the machine's real idle
+        // time (a 1-hour threshold failed on a Mac left untouched overnight).
+        let mut detector = IdleDetector::new(f64::INFINITY);
         assert!(!detector.is_idle());
         assert!(detector.idle_duration().is_none());
+        // Zero threshold: idle immediately, and the idle start is recorded.
+        let mut zero = IdleDetector::new(0.0);
+        assert!(zero.is_idle());
+        assert!(zero.idle_duration().is_some());
     }
 
     #[test]
