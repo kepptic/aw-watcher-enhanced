@@ -633,11 +633,8 @@ fn main() {
                         // quick_enriched_data that can never merge with the subsequent
                         // enriched heartbeats (different key counts).
                         window_changed.store(true, Ordering::SeqCst);
-                        debug!(
-                            "Window: {} - {}",
-                            window.app,
-                            truncate_chars(&window.title, 50)
-                        );
+                        // Raw title is unfiltered here: log only the app.
+                        debug!("Window changed: {}", window.app);
                     }
 
                     // Build event data — prefer enriched state, then wait for it.

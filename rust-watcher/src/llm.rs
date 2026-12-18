@@ -189,7 +189,8 @@ fn parse_llm_response(text: &str) -> Option<LlmSummary> {
         }
     }
 
-    debug!("Could not parse LLM response: {}", &trimmed[..trimmed.len().min(200)]);
+    // Don't log the response itself: it can echo screen text.
+    debug!("Could not parse LLM response ({} chars)", trimmed.chars().count());
     None
 }
 
