@@ -280,10 +280,8 @@ mod macos {
 #[cfg(target_os = "windows")]
 mod windows {
     use super::*;
-    use windows::Win32::Foundation::HWND;
-    use windows::Win32::System::ProcessStatus::GetModuleFileNameExW;
-    use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
-    use windows::Win32::UI::WindowsAndMessaging::{
+    use ::windows::Win32::Foundation::HWND;
+    use ::windows::Win32::UI::WindowsAndMessaging::{
         GetForegroundWindow, GetWindowThreadProcessId,
     };
 
@@ -348,14 +346,7 @@ mod windows {
                 return None;
             }
 
-            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
-            let mut buf = [0u16; 260];
-            let len = GetModuleFileNameExW(Some(handle), None, &mut buf);
-            if len == 0 {
-                return None;
-            }
-            let full_path = String::from_utf16_lossy(&buf[..len as usize]);
-            full_path.rsplit('\\').next().map(|s| s.to_string())
+            crate::window::process_image_name(pid)
         }
     }
 

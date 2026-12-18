@@ -217,6 +217,11 @@ fn main() {
                 // of LLM per 5s enrichment cycle indefinitely.
                 let mut llm_cache = llm_cache::LlmCache::new(300, 64);
                 let mut last_stats_log = Instant::now();
+                // Browser app whose URL aw-watcher-web has not reported yet, and
+                // since when. Its window is held back for URL_GRACE so an
+                // `exclude_urls` page isn't recorded while the extension catches up.
+                let mut url_wait: Option<(String, Instant)> = None;
+                const URL_GRACE: Duration = Duration::from_secs(10);
 
                 while running.load(Ordering::SeqCst) {
                     // Log cache stats every 5 minutes so 24/7 operators can see
@@ -235,7 +240,10 @@ fn main() {
                     }
                     // Wait for window change or periodic timeout
                     let mut waited = 0u64;
-                    while waited < poll_time_ms && running.load(Ordering::SeqCst) {
+                    // Re-check every second while a browser URL is pending.
+                    let pending = url_wait.as_ref().is_some_and(|(_, t)| t.elapsed() < URL_GRACE);
+                    let wait_ms = if pending { poll_time_ms.min(1000) } else { poll_time_ms };
+                    while waited < wait_ms && running.load(Ordering::SeqCst) {
                         if window_changed.swap(false, Ordering::SeqCst) {
                             break;
                         }
@@ -268,6 +276,29 @@ fn main() {
                                 raw_url = bd.url;
                                 raw_domain = bd.domain;
                             }
+                        }
+
+                        // A browser page with no verified URL yet may be one that
+                        // `exclude_urls` would exclude: record nothing for it until
+                        // the URL arrives or URL_GRACE passes (then only title rules
+                        // can apply, as documented for browsers without the extension).
+                        let needs_url = config.browser.enabled
+                            && browser::is_browser_app(&info.app)
+                            && raw_url.is_empty()
+                            && privacy_filter.has_url_rules();
+                        if hold_for_url(
+                            &mut url_wait,
+                            &info.app,
+                            needs_url,
+                            Instant::now(),
+                            URL_GRACE,
+                        ) {
+                            debug!("Browser URL not verified yet; holding the event");
+                            if let Ok(mut state) = shared.lock() {
+                                state.enriched_data = None;
+                                state.enriched_window_key = None;
+                            }
+                            continue;
                         }
 
                         // Privacy filter on raw inputs. From here on only `safe`
@@ -746,6 +777,63 @@ fn flatten_value(key: &str, v: serde_json::Value) -> serde_json::Value {
             parts.join(", ").into()
         }
         other => other,
+    }
+}
+
+/// Whether to hold back the event for a browser window whose URL is not
+/// verified yet. The clock follows the app, not the title, so a page whose
+/// title keeps changing is still released after `grace`; it restarts when
+/// another app is in front or a URL was verified in between (so a newly
+/// opened tab is held again).
+fn hold_for_url(
+    wait: &mut Option<(String, Instant)>,
+    app: &str,
+    needs_url: bool,
+    now: Instant,
+    grace: Duration,
+) -> bool {
+    if !needs_url {
+        *wait = None;
+        return false;
+    }
+    let since = match wait {
+        Some((a, t)) if a == app => *t,
+        _ => {
+            *wait = Some((app.to_string(), now));
+            now
+        }
+    };
+    now.duration_since(since) < grace
+}
+
+#[cfg(test)]
+mod hold_tests {
+    use super::*;
+
+    #[test]
+    fn holds_until_grace_then_releases() {
+        let g = Duration::from_secs(10);
+        let t0 = Instant::now();
+        let mut w = None;
+        // Title changes (e.g. an unread counter) don't restart the clock.
+        assert!(hold_for_url(&mut w, "Chrome", true, t0, g));
+        assert!(hold_for_url(&mut w, "Chrome", true, t0 + Duration::from_secs(9), g));
+        assert!(!hold_for_url(&mut w, "Chrome", true, t0 + Duration::from_secs(10), g));
+    }
+
+    #[test]
+    fn verified_url_or_other_app_restarts_the_clock() {
+        let g = Duration::from_secs(10);
+        let t0 = Instant::now();
+        let mut w = None;
+        assert!(hold_for_url(&mut w, "Chrome", true, t0, g));
+        // URL verified: no hold, state cleared.
+        assert!(!hold_for_url(&mut w, "Chrome", false, t0 + Duration::from_secs(20), g));
+        assert!(w.is_none());
+        // A new tab without a URL yet is held again from its own start.
+        assert!(hold_for_url(&mut w, "Chrome", true, t0 + Duration::from_secs(21), g));
+        // Another browser restarts it too.
+        assert!(hold_for_url(&mut w, "Safari", true, t0 + Duration::from_secs(40), g));
     }
 }
 

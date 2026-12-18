@@ -26,6 +26,12 @@ pub fn window_id_for(info: &WindowInfo) -> Option<u32> {
     }
 }
 
+/// Executable name of a process (Windows only), handle always closed.
+#[cfg(target_os = "windows")]
+pub fn process_image_name(pid: u32) -> Option<String> {
+    windows::process_image_name(pid)
+}
+
 /// Get the currently focused window (app name + title).
 ///
 /// This is the fast path called every 1s heartbeat. On macOS it uses
@@ -405,19 +411,20 @@ mod macos {
 #[cfg(target_os = "windows")]
 mod windows {
     use super::WindowInfo;
-    use windows::Win32::Foundation::HWND;
-    use windows::Win32::System::ProcessStatus::GetModuleFileNameExW;
-    use windows::Win32::System::Threading::{
-        OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    use ::windows::core::PWSTR;
+    use ::windows::Win32::Foundation::CloseHandle;
+    use ::windows::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+        PROCESS_QUERY_LIMITED_INFORMATION,
     };
-    use windows::Win32::UI::WindowsAndMessaging::{
+    use ::windows::Win32::UI::WindowsAndMessaging::{
         GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId,
     };
 
     pub fn get_current_window() -> Option<WindowInfo> {
         unsafe {
             let hwnd = GetForegroundWindow();
-            if hwnd.0 == 0 {
+            if hwnd.0.is_null() {
                 return None;
             }
 
@@ -430,25 +437,40 @@ mod windows {
             let mut pid = 0u32;
             GetWindowThreadProcessId(hwnd, Some(&mut pid));
 
-            // Get app name from process
-            let app = get_process_name(pid).unwrap_or_else(|| "unknown".to_string());
+            // App name from the process. Fail closed: without a name,
+            // `exclude_apps` cannot be checked, so record nothing.
+            let app = process_image_name(pid)?;
 
             Some(WindowInfo { app, title })
         }
     }
 
-    unsafe fn get_process_name(pid: u32) -> Option<String> {
-        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
-        let mut buf = [0u16; 260];
-        let len = GetModuleFileNameExW(Some(handle), None, &mut buf);
-        if len == 0 {
+    /// Executable file name of `pid` (e.g. "KeePass.exe"). The handle is
+    /// always closed. QueryFullProcessImageNameW works with
+    /// PROCESS_QUERY_LIMITED_INFORMATION, which GetModuleFileNameExW does not.
+    pub fn process_image_name(pid: u32) -> Option<String> {
+        if pid == 0 {
             return None;
         }
-        let full_path = String::from_utf16_lossy(&buf[..len as usize]);
-        full_path
-            .rsplit('\\')
-            .next()
-            .map(|s| s.to_string())
+        unsafe {
+            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+            let mut buf = [0u16; 1024];
+            let mut len = buf.len() as u32;
+            let ok = QueryFullProcessImageNameW(
+                handle,
+                PROCESS_NAME_WIN32,
+                PWSTR(buf.as_mut_ptr()),
+                &mut len,
+            );
+            let _ = CloseHandle(handle);
+            ok.ok()?;
+            let full_path = String::from_utf16_lossy(&buf[..len as usize]);
+            full_path
+                .rsplit('\\')
+                .next()
+                .filter(|s| !s.is_empty())
+                .map(|s| s.to_string())
+        }
     }
 }
 

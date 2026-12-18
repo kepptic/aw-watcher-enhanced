@@ -130,6 +130,11 @@ impl PrivacyFilter {
         }
     }
 
+    /// True when any `exclude_urls` rule is configured.
+    pub fn has_url_rules(&self) -> bool {
+        !self.exclude_urls.is_empty()
+    }
+
     /// True when free text (a file path, an IDE field) matches a title rule.
     pub fn is_sensitive_text(&self, text: &str) -> bool {
         self.title_matches(text)
