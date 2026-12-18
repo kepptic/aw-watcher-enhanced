@@ -40,7 +40,7 @@ cd aw-watcher-enhanced/installer/macos
 ./install.sh --prebuilt  # Skip compilation, use existing binary
 ```
 
-The installer compiles the Rust binary, copies it to `/usr/local/bin` (macOS) or `%LOCALAPPDATA%\Programs\activitywatch` (Windows), creates a default config, and registers with aw-qt. Restart ActivityWatch to activate.
+The installer compiles the Rust binary, copies it to `/usr/local/bin` (with `sudo`), creates a default config if none exists, registers the watcher in `aw-qt.toml`, and writes an `uninstall.sh` next to itself. When upgrading from a version that created the bucket with the old `enhanced_window` type, it stops aw-server-rust briefly and changes that bucket's type to `currentwindow` directly in ActivityWatch's database (needs `sqlite3`). Restart ActivityWatch to activate.
 
 ### macOS (manual)
 
@@ -48,9 +48,12 @@ The installer compiles the Rust binary, copies it to `/usr/local/bin` (macOS) or
 git clone https://github.com/kepptic/aw-watcher-enhanced.git
 cd aw-watcher-enhanced/rust-watcher
 cargo build --release
+sudo mkdir -p /usr/local/bin   # may not exist on a fresh Apple Silicon Mac
 sudo cp target/release/aw-watcher-enhanced /usr/local/bin/
 aw-watcher-enhanced  # Run directly, or add to aw-qt.toml
 ```
+
+Any folder on your `PATH` works instead, such as `/opt/homebrew/bin` with Homebrew (no `sudo` needed). aw-qt finds watchers on its `PATH`; if it doesn't start the watcher, check that the folder is there.
 
 ### With the Tauri app (aw-tauri)
 
@@ -227,7 +230,8 @@ Other keys in the generated `config.toml` (`ocr.trigger`, `smart_capture.ocr_dif
 - **Auto-Exclusions** - Password managers automatically excluded
 - **Content Redaction** - SSNs and card numbers are always scrubbed from OCR text; emails and phone numbers when `redact_emails` / `redact_phones` are true; lines and keywords matching `redact_patterns` are dropped
 - **Redacted Windows** - A title or URL matching `exclude_titles` / `exclude_urls` is recorded as `[REDACTED]`; OCR and every field derived from it (document, IT client, remote host, IDE) are skipped for that window; category and AI assistant use the app name only. Recent file paths and IDE fields matching `exclude_titles` are dropped
-- **URL rules need aw-watcher-web** - `exclude_urls` can only match when the browser extension reports the focused tab; in a browser without it (or a private window) only title rules apply
+- **URL rules need aw-watcher-web** - `exclude_urls` can only match when the browser extension reports the focused tab. While a browser page's URL hasn't arrived yet, nothing is recorded for it for up to 10 s; after that, in a browser without the extension (or a private window), only title rules apply
+- **Unknown apps are skipped** - On Windows, a window whose program name can't be read is not recorded, since `exclude_apps` couldn't be checked
 
 ### Privacy
 
