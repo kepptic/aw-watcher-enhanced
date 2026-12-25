@@ -85,8 +85,9 @@ fn is_tab_of_window(window: &str, tab: &str) -> bool {
 }
 
 /// Whether to use a reported tab for this window. A tab on an excluded page
-/// needs only to start the window title, up to a word end: if the exact match
-/// fails on an unknown browser label, the window is still redacted.
+/// needs only its title in the window title, as whole words: if the exact match
+/// fails on an unknown browser label or a new unread count in front, the
+/// window is still redacted. This can hide another window with those words.
 fn accept_tab(window: &str, tab: &str, excluded: bool) -> bool {
     if is_tab_of_window(window, tab) {
         return true;
@@ -95,9 +96,10 @@ fn accept_tab(window: &str, tab: &str, excluded: bool) -> bool {
     let tab = tab.replace('\u{200b}', "");
     excluded
         && !tab.is_empty()
-        && window
-            .strip_prefix(tab.as_str())
-            .is_some_and(|rest| !rest.starts_with(char::is_alphanumeric))
+        && window.match_indices(tab.as_str()).any(|(at, _)| {
+            !window[..at].ends_with(char::is_alphanumeric)
+                && !window[at + tab.len()..].starts_with(char::is_alphanumeric)
+        })
 }
 
 /// The tab to use for a window, out of each browser's latest one. When tabs
@@ -309,8 +311,11 @@ mod tests {
         assert!(accept_tab(window, "My Bank", true));
         assert!(!accept_tab(window, "My Bank", false));
         assert!(!accept_tab(window, "", true));
-        // Another window that merely contains the title is left alone.
-        assert!(!accept_tab("About My Bank - Google Chrome", "My Bank", true));
+        // Or when the page has since added something in front.
+        assert!(accept_tab("(3) My Bank - Google Chrome", "My Bank", true));
+        assert!(!accept_tab("(3) My Bank - Google Chrome", "My Bank", false));
+        // Part of a word is another title.
         assert!(!accept_tab("Mailing lists - Google Chrome", "Mail", true));
+        assert!(!accept_tab("Hotmail - Google Chrome", "mail", true));
     }
 }
