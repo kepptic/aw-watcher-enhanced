@@ -80,6 +80,12 @@ impl Allowed {
         self.title_redacted || self.url_redacted
     }
 
+    /// Hide the title (and so everything derived from it).
+    pub fn redact_title(&mut self) {
+        self.title = REDACTED.to_string();
+        self.title_redacted = true;
+    }
+
     /// Title usable for derivation (categorization etc.); empty when redacted.
     pub fn derivable_title(&self) -> &str {
         if self.title_redacted {
@@ -135,6 +141,11 @@ impl PrivacyFilter {
         !self.exclude_urls.is_empty()
     }
 
+    /// True when `url` matches an `exclude_urls` rule.
+    pub fn is_excluded_url(&self, url: &str) -> bool {
+        !url.is_empty() && self.exclude_urls.iter().any(|re| re.is_match(url))
+    }
+
     /// True when free text (a file path, an IDE field) matches a title rule.
     pub fn is_sensitive_text(&self, text: &str) -> bool {
         self.title_matches(text)
@@ -175,8 +186,7 @@ impl PrivacyFilter {
             return Decision::Exclude;
         }
 
-        let url_redacted =
-            !url.is_empty() && self.exclude_urls.iter().any(|re| re.is_match(url));
+        let url_redacted = self.is_excluded_url(url);
         let title_redacted = self.title_matches(window_title) || self.title_matches(tab_title);
 
         let shown = if !tab_title.is_empty() {

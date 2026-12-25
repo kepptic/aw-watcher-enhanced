@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Snapshots and OCR stop while the user is idle, as the main bucket already did; they continue during a call.
+- With `exclude_urls` rules, a browser page is held back for up to 10 s until aw-watcher-web reports its URL, so an excluded page isn't recorded while the extension lags. If no URL comes, later titles are hidden until they have been open for 10 s.
+- A browser window only takes the URL of the tab it shows: the previous tab's URL was accepted when its title was part of the new one. With several browsers, the matching one is used; if two show the same title and one is on an excluded page, the window is redacted.
+- Time on a page whose title changes every second or two is recorded.
+- Windows: browsers are recognised (`chrome.exe`, `msedge.exe`…), so URLs and `exclude_urls` work; an unreadable window is no longer reported as a locked screen.
+- Windows: the watcher compiles again, reads app names with limited process access, and skips windows whose program can't be identified.
+- `install.bat`: the fallback install folder is used correctly, and the bucket migration leaves the snapshot bucket alone.
+- `install.sh` stops only processes named exactly `aw-server-rust`.
+
 ## [1.1.0] - 2026-12-18
 
 ### Added

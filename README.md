@@ -230,7 +230,7 @@ Other keys in the generated `config.toml` (`ocr.trigger`, `smart_capture.ocr_dif
 - **Auto-Exclusions** - Password managers automatically excluded
 - **Content Redaction** - SSNs and card numbers are always scrubbed from OCR text; emails and phone numbers when `redact_emails` / `redact_phones` are true; lines and keywords matching `redact_patterns` are dropped
 - **Redacted Windows** - A title or URL matching `exclude_titles` / `exclude_urls` is recorded as `[REDACTED]`; OCR and every field derived from it (document, IT client, remote host, IDE) are skipped for that window; category and AI assistant use the app name only. Recent file paths and IDE fields matching `exclude_titles` are dropped
-- **URL rules need aw-watcher-web** - `exclude_urls` can only match when the browser extension reports the focused tab. While a browser page's URL hasn't arrived yet, nothing is recorded for it for up to 10 s; after that, in a browser without the extension (or a private window), only title rules apply
+- **URL rules need aw-watcher-web** - `exclude_urls` can only match when the browser extension reports the focused tab. While a browser page's URL hasn't arrived yet, nothing is recorded for it for up to 10 s. After that (a browser without the extension, or a private window) only title rules apply, and each new title shows as `[REDACTED]` until it has been open for 10 s. The reported tab must match the window title, apart from the browser's name and its own labels ("Audio playing", tab group…); with a label the watcher doesn't know (or a single-tab Edge window on Windows with several profiles) the URL isn't recorded, but a page matching `exclude_urls` is still redacted
 - **Unknown apps are skipped** - On Windows, a window whose program name can't be read is not recorded, since `exclude_apps` couldn't be checked
 
 ### Privacy
@@ -253,7 +253,7 @@ On Apple Silicon (M1/M2/M3/M4):
 The watcher is designed to be lightweight:
 - Heartbeats merge into continuous events via aw-server's pulse mechanism
 - Skips heartbeats during screen lock (no "unknown" app pollution)
-- Skips heartbeats while the user is idle
+- Skips heartbeats while the user is idle; snapshots and OCR also stop, except during a call
 - Volatile data (OCR, file activity) separated into snapshot bucket
 
 ## Contributing

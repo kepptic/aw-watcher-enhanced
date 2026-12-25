@@ -106,26 +106,7 @@ fn is_terminal_app(app: &str) -> bool {
     )
 }
 
-fn is_browser_app(app: &str) -> bool {
-    matches!(
-        app,
-        "google chrome"
-            | "chrome"
-            | "firefox"
-            | "safari"
-            | "microsoft edge"
-            | "edge"
-            | "brave browser"
-            | "brave"
-            | "arc"
-            | "opera"
-            | "vivaldi"
-            | "chromium"
-            | "orion"
-            | "zen browser"
-            | "zen"
-    )
-}
+use crate::browser::is_browser_app;
 
 fn is_remote_desktop_app(app: &str) -> bool {
     app.contains("remote desktop")

@@ -351,12 +351,15 @@ mod windows {
     }
 
     fn is_screen_locked() -> bool {
-        get_foreground_app()
-            .map(|app| {
-                let lower = app.to_lowercase();
-                lower == "lockapp.exe" || lower == "logonui.exe"
-            })
-            .unwrap_or(true) // No foreground window = likely locked
+        // No foreground window = likely locked. A window whose program can't
+        // be read (elevated or protected) is not a lock screen.
+        if unsafe { GetForegroundWindow() } == HWND::default() {
+            return true;
+        }
+        get_foreground_app().is_some_and(|app| {
+            let lower = app.to_lowercase();
+            lower == "lockapp.exe" || lower == "logonui.exe"
+        })
     }
 }
 

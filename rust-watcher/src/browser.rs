@@ -3,10 +3,12 @@
 //! Queries aw-watcher-web buckets to merge URL/domain data into events
 //! when the active app is a browser.
 
+use std::sync::LazyLock;
 use std::time::Instant;
 
 use chrono::Utc;
 use log::debug;
+use regex::Regex;
 use url::Url;
 
 use crate::aw_client::AwClient;
@@ -26,6 +28,7 @@ const BROWSER_APPS: &[&str] = &[
     "safari",
     "microsoft edge",
     "edge",
+    "msedge",
     "brave browser",
     "brave",
     "arc",
@@ -38,10 +41,84 @@ const BROWSER_APPS: &[&str] = &[
     "zen",
 ];
 
-/// Check if the given app name is a known browser.
+/// Check if the given app name is a known browser. Windows reports the
+/// program file ("chrome.exe"), so the extension is ignored.
 pub fn is_browser_app(app: &str) -> bool {
     let lower = app.to_lowercase();
-    BROWSER_APPS.contains(&lower.as_str())
+    BROWSER_APPS.contains(&lower.strip_suffix(".exe").unwrap_or(&lower))
+}
+
+/// What a browser adds after the tab title: state labels, then its name, then
+/// a private-mode mark and profile. In Edge on Windows the page count comes
+/// first and the profile before the name.
+static TITLE_TAIL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"^(?: and \d+ more pages?(?: - .*)?",
+        r"|(?: [-\x{2013}\x{2014}] (?:Audio playing|Audio muted|High memory usage",
+        r"|[\d.,]+ [KMG]B|Network error|Crashed|Sleeping|Desktop content shared",
+        r"|Camera recording|Microphone recording|Camera and microphone recording",
+        r"|Part of (?:tab |unnamed )?.*?group.*?))*",
+        r" [-\x{2013}\x{2014}] (?:Google Chrome|Microsoft Edge|Mozilla Firefox|Firefox",
+        r"|Brave|Opera|Vivaldi|Chromium|Zen Browser)",
+        r"(?: [(\[][A-Za-z ]+[)\]])?(?: [-\x{2013}\x{2014}] .*)?)$",
+    ))
+    .unwrap()
+});
+
+/// Whether `tab` is the tab shown by a window titled `window`. Exact, apart
+/// from what the browser itself adds after it. A looser
+/// match would accept the previous tab "Home" for "Home - My Bank" and record
+/// the wrong URL as verified.
+fn is_tab_of_window(window: &str, tab: &str) -> bool {
+    if tab.is_empty() {
+        return false;
+    }
+    if window == tab {
+        return true;
+    }
+    // Edge puts a zero-width space in its own name.
+    let window = window.replace('\u{200b}', "");
+    let tab = tab.replace('\u{200b}', "");
+    window
+        .strip_prefix(tab.as_str())
+        .is_some_and(|rest| rest.is_empty() || TITLE_TAIL.is_match(rest))
+}
+
+/// Whether to use a reported tab for this window. A tab on an excluded page
+/// needs only to start the window title, up to a word end: if the exact match
+/// fails on an unknown browser label, the window is still redacted.
+fn accept_tab(window: &str, tab: &str, excluded: bool) -> bool {
+    if is_tab_of_window(window, tab) {
+        return true;
+    }
+    let window = window.replace('\u{200b}', "");
+    let tab = tab.replace('\u{200b}', "");
+    excluded
+        && !tab.is_empty()
+        && window
+            .strip_prefix(tab.as_str())
+            .is_some_and(|rest| !rest.starts_with(char::is_alphanumeric))
+}
+
+/// The tab to use for a window, out of each browser's latest one. When tabs
+/// of two browsers have the same title, an excluded one wins: the window may
+/// be either, so it is redacted.
+fn pick_tab(
+    window: &str,
+    tabs: impl IntoIterator<Item = BrowserData>,
+    is_excluded_url: impl Fn(&str) -> bool,
+) -> Option<BrowserData> {
+    let mut found = None;
+    for tab in tabs {
+        let excluded = is_excluded_url(&tab.url);
+        if accept_tab(window, &tab.tab_title, excluded) {
+            if excluded {
+                return Some(tab);
+            }
+            found.get_or_insert(tab);
+        }
+    }
+    found
 }
 
 /// Browser data from aw-watcher-web.
@@ -57,9 +134,6 @@ pub struct BrowserDataMerger {
     web_buckets: Vec<String>,
     buckets_last_refresh: Instant,
     bucket_refresh_interval: f64,
-    last_result: Option<BrowserData>,
-    last_result_time: Instant,
-    cache_ttl: f64,
 }
 
 impl BrowserDataMerger {
@@ -68,9 +142,6 @@ impl BrowserDataMerger {
             web_buckets: Vec::new(),
             buckets_last_refresh: Instant::now() - std::time::Duration::from_secs(999),
             bucket_refresh_interval,
-            last_result: None,
-            last_result_time: Instant::now() - std::time::Duration::from_secs(999),
-            cache_ttl: 2.0,
         }
     }
 
@@ -102,19 +173,17 @@ impl BrowserDataMerger {
         &self.web_buckets
     }
 
-    /// Get the most recent browser URL/title data.
-    pub fn get_browser_data(&mut self, client: &AwClient) -> Option<BrowserData> {
-        let now = Instant::now();
-        if now.duration_since(self.last_result_time).as_secs_f64() < self.cache_ttl {
-            return self.last_result.clone();
-        }
-
-        let buckets = self.discover_web_buckets(client).to_vec();
-        if buckets.is_empty() {
-            return None;
-        }
-
-        for bucket_id in &buckets {
+    /// URL data for the tab shown by the window titled `window_title`, or
+    /// `None` when no extension has reported that tab yet. With several
+    /// browsers, only a bucket whose latest tab matches is used.
+    pub fn get_browser_data(
+        &mut self,
+        client: &AwClient,
+        window_title: &str,
+        is_excluded_url: impl Fn(&str) -> bool,
+    ) -> Option<BrowserData> {
+        let mut tabs = Vec::new();
+        for bucket_id in self.discover_web_buckets(client) {
             match client.get_events(bucket_id, 1) {
                 Ok(events) => {
                     if events.is_empty() {
@@ -152,16 +221,11 @@ impl BrowserDataMerger {
                         .and_then(|v| v.as_str())
                         .unwrap_or("")
                         .to_string();
-
-                    let result = BrowserData {
+                    tabs.push(BrowserData {
                         url: url.to_string(),
                         domain,
                         tab_title,
-                    };
-
-                    self.last_result = Some(result.clone());
-                    self.last_result_time = now;
-                    return Some(result);
+                    });
                 }
                 Err(e) => {
                     debug!("Error querying bucket {bucket_id}: {e}");
@@ -169,13 +233,31 @@ impl BrowserDataMerger {
             }
         }
 
-        None
+        pick_tab(window_title, tabs, is_excluded_url)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn excluded_tab_wins_over_another_browsers_same_title() {
+        let tab = |url: &str| BrowserData {
+            url: url.into(),
+            domain: String::new(),
+            tab_title: "Sign in".into(),
+        };
+        let excluded = |u: &str| u.contains("bank");
+        for tabs in [
+            [tab("https://shop.test"), tab("https://bank.test")],
+            [tab("https://bank.test"), tab("https://shop.test")],
+        ] {
+            let got = pick_tab("Sign in - Google Chrome", tabs, excluded).unwrap();
+            assert_eq!(got.url, "https://bank.test");
+        }
+        assert!(pick_tab("Other - Google Chrome", [tab("https://bank.test")], excluded).is_none());
+    }
 
     #[test]
     fn test_is_browser_app() {
@@ -186,5 +268,49 @@ mod tests {
         assert!(is_browser_app("Zen Browser"));
         assert!(!is_browser_app("Code"));
         assert!(!is_browser_app("Slack"));
+        // Windows program names.
+        for app in ["chrome.exe", "msedge.exe", "Firefox.exe", "brave.exe"] {
+            assert!(is_browser_app(app), "{app}");
+        }
+        assert!(!is_browser_app("Code.exe"));
+    }
+
+    #[test]
+    fn tab_matches_only_its_own_window() {
+        for window in [
+            "Home",
+            "Home - Google Chrome",
+            "Home - Microsoft Edge - Work",
+            "Home and 3 more pages - Work - Microsoft\u{200b} Edge",
+            "Home \u{2014} Mozilla Firefox",
+            "Home - Audio playing - Google Chrome - Work",
+            "Home - High memory usage - 1.2 GB - Google Chrome - Work",
+            "Home - Part of tab group \u{2705}Claude (MCP) - Sleeping - Microsoft Edge - Work",
+            "Home - Part of unnamed Blue tab group - Google Chrome",
+            "Home - Google Chrome (Incognito)",
+            "Home - Microsoft Edge (InPrivate) - Work",
+        ] {
+            assert!(is_tab_of_window(window, "Home"), "{window}");
+        }
+        // The previous tab must not vouch for a different page.
+        for window in [
+            "Home - My Bank",
+            "Home - My Bank - Google Chrome",
+            "Home - My Bank - Audio playing - Google Chrome",
+            "Home and Garden Bank - Google Chrome",
+            "My Bank Home",
+            "Homes",
+        ] {
+            assert!(!is_tab_of_window(window, "Home"), "{window}");
+        }
+        assert!(!is_tab_of_window("Home", ""));
+        // An excluded page counts even with a label we don't know.
+        let window = "My Bank - Some new label - Google Chrome";
+        assert!(accept_tab(window, "My Bank", true));
+        assert!(!accept_tab(window, "My Bank", false));
+        assert!(!accept_tab(window, "", true));
+        // Another window that merely contains the title is left alone.
+        assert!(!accept_tab("About My Bank - Google Chrome", "My Bank", true));
+        assert!(!accept_tab("Mailing lists - Google Chrome", "Mail", true));
     }
 }

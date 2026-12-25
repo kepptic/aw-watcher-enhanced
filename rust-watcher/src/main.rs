@@ -179,6 +179,8 @@ fn main() {
                     browser::BrowserDataMerger::new(config.browser.bucket_refresh_interval as f64);
                 let mut ide_merger = ide_merger::IdeDataMerger::new();
                 let privacy_filter = privacy::PrivacyFilter::new(&config.privacy);
+                let mut idle_detector =
+                    idle::IdleDetector::new(config.smart_capture.idle_threshold);
                 let mut meeting_detector = meeting::MeetingDetector::new();
                 let mut ocr_engine = if !no_ocr && config.ocr.enabled {
                     let engine = ocr::OcrEngine::new(
@@ -217,10 +219,10 @@ fn main() {
                 // of LLM per 5s enrichment cycle indefinitely.
                 let mut llm_cache = llm_cache::LlmCache::new(300, 64);
                 let mut last_stats_log = Instant::now();
-                // Browser app whose URL aw-watcher-web has not reported yet, and
-                // since when. Its window is held back for URL_GRACE so an
-                // `exclude_urls` page isn't recorded while the extension catches up.
-                let mut url_wait: Option<(String, Instant)> = None;
+                // Browser app whose URL aw-watcher-web has not reported yet. Its
+                // window is held back for URL_GRACE so an `exclude_urls` page
+                // isn't recorded while the extension catches up.
+                let mut url_wait: Option<UrlWait> = None;
                 const URL_GRACE: Duration = Duration::from_secs(10);
 
                 while running.load(Ordering::SeqCst) {
@@ -241,7 +243,9 @@ fn main() {
                     // Wait for window change or periodic timeout
                     let mut waited = 0u64;
                     // Re-check every second while a browser URL is pending.
-                    let pending = url_wait.as_ref().is_some_and(|(_, t)| t.elapsed() < URL_GRACE);
+                    let pending = url_wait
+                        .as_ref()
+                        .is_some_and(|w| w.title_since.elapsed() < URL_GRACE);
                     let wait_ms = if pending { poll_time_ms.min(1000) } else { poll_time_ms };
                     while waited < wait_ms && running.load(Ordering::SeqCst) {
                         if window_changed.swap(false, Ordering::SeqCst) {
@@ -263,15 +267,13 @@ fn main() {
                         let mut raw_url = String::new();
                         let mut raw_domain = String::new();
                         if config.browser.enabled && browser::is_browser_app(&info.app) {
-                            // The extension's latest event may belong to another
-                            // browser or tab; only use it when its tab title is part
-                            // of the focused window title.
-                            if let Some(bd) = browser_merger
-                                .get_browser_data(&client)
-                                .filter(|bd| {
-                                    !bd.tab_title.is_empty() && info.title.contains(&bd.tab_title)
-                                })
-                            {
+                            // Only data for the tab this window shows: the
+                            // extension's latest event may be another tab's.
+                            if let Some(bd) = browser_merger.get_browser_data(
+                                &client,
+                                &info.title,
+                                |u| privacy_filter.is_excluded_url(u),
+                            ) {
                                 raw_tab_title = bd.tab_title;
                                 raw_url = bd.url;
                                 raw_domain = bd.domain;
@@ -282,17 +284,20 @@ fn main() {
                         // `exclude_urls` would exclude: record nothing for it until
                         // the URL arrives or URL_GRACE passes (then only title rules
                         // can apply, as documented for browsers without the extension).
+                        // Later titles are hidden until they have been shown as long.
                         let needs_url = config.browser.enabled
                             && browser::is_browser_app(&info.app)
                             && raw_url.is_empty()
                             && privacy_filter.has_url_rules();
-                        if hold_for_url(
+                        let url_check = check_url_wait(
                             &mut url_wait,
                             &info.app,
+                            &info.title,
                             needs_url,
                             Instant::now(),
                             URL_GRACE,
-                        ) {
+                        );
+                        if url_check == UrlCheck::Hold {
                             debug!("Browser URL not verified yet; holding the event");
                             if let Ok(mut state) = shared.lock() {
                                 state.enriched_data = None;
@@ -303,7 +308,7 @@ fn main() {
 
                         // Privacy filter on raw inputs. From here on only `safe`
                         // values are recorded or used for derivation.
-                        let safe = match privacy_filter.evaluate(
+                        let mut safe = match privacy_filter.evaluate(
                             &info.app,
                             &info.title,
                             &raw_tab_title,
@@ -321,6 +326,9 @@ fn main() {
                             privacy::Decision::Allow(a) => a,
                         };
                         drop((raw_tab_title, raw_url, raw_domain));
+                        if url_check == UrlCheck::HideTitle {
+                            safe.redact_title();
+                        }
                         let redacted = safe.is_redacted();
                         // The window title used for derivation: the AX title when
                         // nothing matched, else empty.
@@ -473,7 +481,12 @@ fn main() {
                         let unverified_browser_page = browser::is_browser_app(&info.app)
                             && safe.url.is_empty()
                             && !config.privacy.exclude_urls.is_empty();
-                        let ocr_target = if redacted || unverified_browser_page {
+                        // User away: no OCR and no snapshots, like the main
+                        // bucket's heartbeats. A call counts as present, since
+                        // people listen without touching the keyboard.
+                        let away =
+                            idle_detector.is_idle() && !data.contains_key("in_meeting");
+                        let ocr_target = if away || redacted || unverified_browser_page {
                             None
                         } else {
                             ocr_engine.as_mut().and_then(|engine| {
@@ -546,7 +559,12 @@ fn main() {
                         }
 
                         // OS events (flush recent)
-                        let mut os_events = os_listener.flush_events();
+                        // While away nothing is sent, so leave them queued.
+                        let mut os_events = if away {
+                            Vec::new()
+                        } else {
+                            os_listener.flush_events()
+                        };
                         os_events.retain(|e| {
                             e.app_name
                                 .as_deref()
@@ -577,7 +595,7 @@ fn main() {
                         }
 
                         // Send volatile data to snapshot bucket (once per enrichment cycle)
-                        if !volatile.is_empty() {
+                        if !away && !volatile.is_empty() {
                             volatile.insert("app".into(), info.app.clone().into());
                             volatile.insert("title".into(), safe.title.clone().into());
                             let snap_event = Event {
@@ -624,10 +642,7 @@ fn main() {
             .spawn(move || {
                 info!("Heartbeat thread started ({}s interval)", config.watcher.heartbeat_interval);
                 let mut last_window: Option<(String, String)> = None;
-                // Cache the last enriched data so every heartbeat sends consistent fields.
-                // Without this, heartbeats alternate between 2-key basic and 22-key enriched
-                // data, preventing the server from merging them into continuous events.
-                let mut last_enriched: Option<serde_json::Map<String, serde_json::Value>> = None;
+                let mut churn = TitleChurn::default();
                 let mut idle_detector = idle::IdleDetector::new(config.smart_capture.idle_threshold);
                 let sleep_ms = (config.watcher.heartbeat_interval * 1000.0) as u64;
                 let pulsetime = config.watcher.pulsetime;
@@ -658,11 +673,6 @@ fn main() {
                     // Check for window change
                     let changed = last_window.as_ref() != Some(&current_key);
                     if changed {
-                        // Signal enrichment thread but DON'T clear last_enriched yet —
-                        // wait for the enrichment thread to provide new data before
-                        // switching field sets. This prevents orphaned 1s events with
-                        // quick_enriched_data that can never merge with the subsequent
-                        // enriched heartbeats (different key counts).
                         window_changed.store(true, Ordering::SeqCst);
                         // Raw title is unfiltered here: log only the app.
                         debug!("Window changed: {}", window.app);
@@ -674,27 +684,16 @@ fn main() {
                     // un-mergeable by aw-server. Instead, we skip until the enrichment
                     // thread provides the first heartbeat for this window.
                     let mut data = if let Ok(state) = shared.lock() {
-                        if state.enriched_window_key.as_ref() == Some(&current_key) {
-                            if let Some(ref enriched) = state.enriched_data {
-                                last_enriched = Some(enriched.clone());
-                                enriched.clone()
-                            } else if let Some(ref cached) = last_enriched {
-                                cached.clone()
-                            } else {
-                                // Enrichment thread marked this window but has no data yet
-                                debug!("Waiting for enrichment data for {}", window.app);
-                                last_window = Some(current_key);
-                                thread::sleep(Duration::from_millis(sleep_ms));
-                                continue;
-                            }
-                        } else {
-                            // Enrichment thread hasn't processed this window yet —
-                            // skip heartbeat to avoid field set mismatch
+                        let Some(enriched) = churn.data_for(&state, &current_key) else {
+                            // Not processed yet, held or excluded: skip the
+                            // heartbeat. Release the lock before sleeping.
+                            drop(state);
                             debug!("Waiting for enrichment data for {}", window.app);
                             last_window = Some(current_key);
                             thread::sleep(Duration::from_millis(sleep_ms));
                             continue;
-                        }
+                        };
+                        enriched
                     } else {
                         // Mutex poisoned — use quick data as last resort
                         quick_enriched_data(&window)
@@ -780,30 +779,127 @@ fn flatten_value(key: &str, v: serde_json::Value) -> serde_json::Value {
     }
 }
 
-/// Whether to hold back the event for a browser window whose URL is not
-/// verified yet. The clock follows the app, not the title, so a page whose
-/// title keeps changing is still released after `grace`; it restarts when
-/// another app is in front or a URL was verified in between (so a newly
-/// opened tab is held again).
-fn hold_for_url(
-    wait: &mut Option<(String, Instant)>,
+/// A browser in front whose URL is not verified yet.
+struct UrlWait {
+    app: String,
+    since: Instant,
+    title: String,
+    title_since: Instant,
+}
+
+#[derive(Debug, PartialEq)]
+enum UrlCheck {
+    /// Record normally: the URL is verified, or won't be.
+    Record,
+    /// Record nothing yet.
+    Hold,
+    /// Record the browser, but not the title.
+    HideTitle,
+}
+
+/// What to do with a browser window whose URL is not verified yet. Nothing is
+/// recorded for the first `grace`. After that a title is recorded once it has
+/// been shown for `grace` itself; a newer one (another tab, or a title that
+/// keeps changing) is hidden, so its time counts without naming a page that
+/// `exclude_urls` might match. Another app or a verified URL starts over.
+fn check_url_wait(
+    wait: &mut Option<UrlWait>,
     app: &str,
+    title: &str,
     needs_url: bool,
     now: Instant,
     grace: Duration,
-) -> bool {
+) -> UrlCheck {
     if !needs_url {
         *wait = None;
-        return false;
+        return UrlCheck::Record;
     }
-    let since = match wait {
-        Some((a, t)) if a == app => *t,
-        _ => {
-            *wait = Some((app.to_string(), now));
-            now
+    if !wait.as_ref().is_some_and(|w| w.app == app) {
+        *wait = None;
+    }
+    let w = wait.get_or_insert_with(|| UrlWait {
+        app: app.to_string(),
+        since: now,
+        title: title.to_string(),
+        title_since: now,
+    });
+    if w.title != title {
+        w.title = title.to_string();
+        w.title_since = now;
+    }
+    if now.duration_since(w.since) < grace {
+        UrlCheck::Hold
+    } else if now.duration_since(w.title_since) < grace {
+        UrlCheck::HideTitle
+    } else {
+        UrlCheck::Record
+    }
+}
+
+/// Keeps time counting for a window whose title changes faster than it can be
+/// enriched (a countdown), which would otherwise never match its own data.
+#[derive(Default)]
+struct TitleChurn {
+    title: String,
+    /// Title changes since the title last stayed put.
+    changes: u32,
+    /// Heartbeats in a row with the same title.
+    stable: u32,
+    beats: u32,
+    sent: Option<EnrichedData>,
+}
+
+type EnrichedData = serde_json::Map<String, serde_json::Value>;
+
+impl TitleChurn {
+    /// Changes before a title counts as churning rather than a few switched
+    /// tabs. A window waiting for slow enrichment has one change only.
+    const START: u32 = 5;
+    /// Unchanged heartbeats that end the churn.
+    const STABLE: u32 = 3;
+    /// Refresh the reused data this often, so it can't outlive its page long.
+    const REFRESH: u32 = 30;
+
+    /// Data for this heartbeat, or `None` to skip it. Only data the privacy
+    /// filter released is ever returned; a held or excluded window has none.
+    fn data_for(&mut self, state: &SharedState, current: &(String, String)) -> Option<EnrichedData> {
+        let (Some(data), Some(key)) = (&state.enriched_data, &state.enriched_window_key) else {
+            *self = Self::default();
+            return None;
+        };
+        if key.0 != current.0 {
+            *self = Self::default();
+            return None;
         }
-    };
-    now.duration_since(since) < grace
+        if self.title == current.1 {
+            self.stable += 1;
+        } else {
+            self.title = current.1.clone();
+            self.changes += 1;
+            self.stable = 0;
+        }
+        if self.stable >= Self::STABLE {
+            self.changes = 0;
+        }
+        if self.changes < Self::START {
+            self.sent = None;
+            self.beats = 0;
+            return (key == current).then(|| data.clone());
+        }
+        // A page turning redacted (or back) is another page: switch at once.
+        let redacted = |d: &EnrichedData| {
+            ["title", "url"]
+                .iter()
+                .any(|k| d.get(*k).and_then(|v| v.as_str()) == Some(privacy::REDACTED))
+        };
+        if self.beats % Self::REFRESH == 0
+            || self.sent.as_ref().map(redacted) != Some(redacted(data))
+        {
+            self.sent = Some(data.clone());
+        }
+        self.beats += 1;
+        self.sent.clone()
+    }
 }
 
 #[cfg(test)]
@@ -815,10 +911,30 @@ mod hold_tests {
         let g = Duration::from_secs(10);
         let t0 = Instant::now();
         let mut w = None;
-        // Title changes (e.g. an unread counter) don't restart the clock.
-        assert!(hold_for_url(&mut w, "Chrome", true, t0, g));
-        assert!(hold_for_url(&mut w, "Chrome", true, t0 + Duration::from_secs(9), g));
-        assert!(!hold_for_url(&mut w, "Chrome", true, t0 + Duration::from_secs(10), g));
+        let mut at = |s, title| {
+            check_url_wait(&mut w, "Chrome", title, true, t0 + Duration::from_secs(s), g)
+        };
+        assert_eq!(at(0, "A"), UrlCheck::Hold);
+        assert_eq!(at(9, "A"), UrlCheck::Hold);
+        assert_eq!(at(10, "A"), UrlCheck::Record);
+        // Another tab after the release: its title stays hidden for `grace`.
+        assert_eq!(at(30, "Bank"), UrlCheck::HideTitle);
+        assert_eq!(at(39, "Bank"), UrlCheck::HideTitle);
+        assert_eq!(at(40, "Bank"), UrlCheck::Record);
+    }
+
+    #[test]
+    fn changing_title_is_recorded_without_its_title() {
+        let g = Duration::from_secs(10);
+        let t0 = Instant::now();
+        let mut w = None;
+        for s in 0..60 {
+            let got = check_url_wait(
+                &mut w, "Chrome", &format!("{s} left"), true, t0 + Duration::from_secs(s), g,
+            );
+            let want = if s < 10 { UrlCheck::Hold } else { UrlCheck::HideTitle };
+            assert_eq!(got, want, "second {s}");
+        }
     }
 
     #[test]
@@ -826,14 +942,81 @@ mod hold_tests {
         let g = Duration::from_secs(10);
         let t0 = Instant::now();
         let mut w = None;
-        assert!(hold_for_url(&mut w, "Chrome", true, t0, g));
-        // URL verified: no hold, state cleared.
-        assert!(!hold_for_url(&mut w, "Chrome", false, t0 + Duration::from_secs(20), g));
-        assert!(w.is_none());
-        // A new tab without a URL yet is held again from its own start.
-        assert!(hold_for_url(&mut w, "Chrome", true, t0 + Duration::from_secs(21), g));
-        // Another browser restarts it too.
-        assert!(hold_for_url(&mut w, "Safari", true, t0 + Duration::from_secs(40), g));
+        let mut at = |s, app, needs| {
+            check_url_wait(&mut w, app, "A", needs, t0 + Duration::from_secs(s), g)
+        };
+        assert_eq!(at(0, "Chrome", true), UrlCheck::Hold);
+        assert_eq!(at(20, "Chrome", false), UrlCheck::Record);
+        assert_eq!(at(21, "Chrome", true), UrlCheck::Hold);
+        assert_eq!(at(40, "Safari", true), UrlCheck::Hold);
+    }
+
+    fn state(app: &str, title: &str) -> SharedState {
+        let mut data = EnrichedData::new();
+        data.insert("title".into(), title.into());
+        SharedState {
+            enriched_data: Some(data),
+            enriched_window_key: Some((app.into(), title.into())),
+        }
+    }
+
+    #[test]
+    fn countdown_title_keeps_counting() {
+        let mut churn = TitleChurn::default();
+        let mut sent = Vec::new();
+        // Enrichment is always one title behind the window.
+        for s in 1..=20 {
+            let st = state("Chrome", &format!("{}", s - 1));
+            sent.push(churn.data_for(&st, &("Chrome".into(), format!("{s}"))));
+        }
+        assert_eq!(sent.iter().flatten().count(), 16);
+        // The same data each time, so the server merges it into one event.
+        assert!(sent[4..].iter().all(|d| d == &sent[4]));
+
+        // Every 2 s: each title is matched once, and still merges.
+        let mut churn = TitleChurn::default();
+        let sent: Vec<_> = (0..40)
+            .map(|s| {
+                let st = state("Chrome", &format!("{}", (s + 1) / 2));
+                churn.data_for(&st, &("Chrome".into(), format!("{}", s / 2 + 1)))
+            })
+            .collect();
+        // Fifth change at beat 8, refreshed REFRESH beats later.
+        let refresh = 8 + TitleChurn::REFRESH as usize;
+        assert!(sent[8..refresh].iter().all(|d| d.is_some() && d == &sent[8]));
+        assert!(sent[refresh].is_some() && sent[refresh] != sent[8]);
+    }
+
+    #[test]
+    fn slow_enrichment_does_not_credit_the_previous_tab() {
+        let mut churn = TitleChurn::default();
+        let a = state("Chrome", "A");
+        assert!(churn.data_for(&a, &("Chrome".into(), "A".into())).is_some());
+        // Enrichment is stuck on A while the user reads B.
+        for _ in 0..20 {
+            assert!(churn.data_for(&a, &("Chrome".into(), "B".into())).is_none());
+        }
+    }
+
+    #[test]
+    fn churn_never_covers_a_hold_or_another_app() {
+        let mut churn = TitleChurn::default();
+        let st = state("Chrome", "old");
+        for s in 0..8 {
+            churn.data_for(&st, &("Chrome".into(), format!("{s}")));
+        }
+        assert!(churn.sent.is_some());
+        // Redacted data replaces the reused data at once.
+        let hidden = state("Chrome", privacy::REDACTED);
+        let got = churn.data_for(&hidden, &("Chrome".into(), "9".into()));
+        assert_eq!(got, hidden.enriched_data);
+        let held = SharedState { enriched_data: None, enriched_window_key: None };
+        assert!(churn.data_for(&held, &("Chrome".into(), "bank".into())).is_none());
+        assert!(churn.data_for(&st, &("Safari".into(), "x".into())).is_none());
+        // A plain switch waits for its own data, then uses it.
+        assert!(churn.data_for(&st, &("Chrome".into(), "new".into())).is_none());
+        let st = state("Chrome", "new");
+        assert_eq!(churn.data_for(&st, &("Chrome".into(), "new".into())), st.enriched_data);
     }
 }
 
