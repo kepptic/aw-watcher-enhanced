@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-26
+
 ### Fixed
 - Snapshots and OCR stop while the user is idle, as the main bucket already did; they continue during a call.
 - With `exclude_urls` rules, a browser page is held back for up to 10 s until aw-watcher-web reports its URL, so an excluded page isn't recorded while the extension lags. If no URL comes, later titles are hidden until they have been open for 10 s.
