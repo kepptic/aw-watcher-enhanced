@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - After a failed or timed-out Ollama request, the watcher pauses its requests for 30 s, doubling up to 10 min until one succeeds. Snapshots are still recorded, without a new summary. Before, it retried at the next snapshot, which could keep a busy machine loading the model without ever finishing.
 
+### Security
+- Updated the libraries with published security warnings, among them `openssl` (Linux builds), `rustls-webpki`, `serde_json`, `h2` and `url`. None of the high-severity ones could be reached in 1.1.1.
+
 ## [1.1.1] - 2026-12-26
 
 ### Fixed
