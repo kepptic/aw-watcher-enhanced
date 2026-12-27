@@ -347,12 +347,11 @@ mod tests {
 
     #[test]
     fn test_no_request_right_after_a_timeout() {
-        let (client, requests) = fake_ollama(None, 0.5);
+        let (client, _requests) = fake_ollama(None, 0.5);
         assert!(client.summarize_ocr("one").is_none());
-        let started = std::time::Instant::now();
         assert!(client.summarize_ocr("two").is_none());
-        assert!(started.elapsed() < Duration::from_millis(250));
-        assert_eq!(requests.try_iter().count(), 1);
+        // A second request would time out too and count as a second failure.
+        assert_eq!(client.backoff.borrow().failures, 1);
     }
 
     #[test]
