@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Ollama is asked for a context size of 8192 instead of 2048, so apps that use the same model with that size share one loaded copy. A loaded model needs somewhat more memory.
+
+### Fixed
+- After a failed or timed-out Ollama request, the watcher pauses its requests for 30 s, doubling up to 10 min until one succeeds. Snapshots are still recorded, without a summary. Before, it retried at the next snapshot, which could keep a busy machine loading the model without ever finishing.
+
 ## [1.1.1] - 2026-12-26
 
 ### Fixed
