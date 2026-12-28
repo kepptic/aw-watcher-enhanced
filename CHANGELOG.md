@@ -9,11 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - Ollama is asked for a context size of 8192 instead of 2048, so apps that use the same model with that size share one loaded copy. A loaded model needs somewhat more memory.
+- Building from source needs Rust 1.91 or later (`notify` 9).
+- The remaining libraries are updated. The HTTP client is built without TLS: the watcher only talks to aw-server and Ollama on the same computer.
 
 ### Fixed
 - After a failed or timed-out Ollama request, the watcher pauses its requests for 30 s, doubling up to 10 min until one succeeds. Snapshots are still recorded, without a new summary. Before, it retried at the next snapshot, which could keep a busy machine loading the model without ever finishing.
 
 ### Security
+- Requests to aw-server and Ollama never go through a proxy. Before, with `HTTP_PROXY` or `ALL_PROXY` set and no `NO_PROXY` exception, they did, including screen text and the aw-server API key.
 - Updated the libraries with published security warnings, among them `openssl` (Linux builds), `rustls-webpki`, `serde_json`, `h2` and `url`. None of the high-severity ones could be reached in 1.1.1.
 
 ## [1.1.1] - 2026-12-26

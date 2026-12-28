@@ -217,4 +217,28 @@ mod tests {
         let files = tracker.get_recent_files(10);
         assert!(files.is_empty());
     }
+
+    #[test]
+    fn test_written_file_is_reported() {
+        let dir = std::env::temp_dir().join(format!("aw-file-tracker-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        let mut tracker = FileActivityTracker::new(50);
+        tracker.start(Some(vec![dir.clone()]));
+
+        // Written again until reported: a new FSEvents stream can miss the first change.
+        let mut found = false;
+        for i in 0..100 {
+            std::fs::write(dir.join("sub/note.md"), i.to_string()).unwrap();
+            std::fs::write(dir.join("sub/photo.png"), i.to_string()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            let files = tracker.get_recent_files(10);
+            assert!(files.iter().all(|f| f.path.ends_with("note.md")));
+            if !files.is_empty() {
+                found = true;
+                break;
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(found, "no event for the written file within 10 s");
+    }
 }

@@ -1,7 +1,7 @@
 # aw-watcher-enhanced
 
 [![License: MPL 2.0](https://img.shields.io/badge/License-MPL_2.0-brightgreen.svg)](https://opensource.org/licenses/MPL-2.0)
-[![Rust](https://img.shields.io/badge/Rust-1.75+-orange.svg)](https://www.rust-lang.org/)
+[![Rust](https://img.shields.io/badge/Rust-1.91+-orange.svg)](https://www.rust-lang.org/)
 [![ActivityWatch](https://img.shields.io/badge/ActivityWatch-compatible-blue.svg)](https://activitywatch.net/)
 
 A native Rust [ActivityWatch](https://activitywatch.net/) watcher that enriches window events with browser URL merging, meeting detection, OCR screen capture, LLM-powered context extraction, and automatic activity categorization. Drop-in replacement for `aw-watcher-window`.
@@ -82,7 +82,7 @@ See [installer/macos/README.md](installer/macos/README.md) or [installer/README.
 
 ## Requirements
 
-- **Rust toolchain** (1.75+) for building from source ([rustup.rs](https://rustup.rs))
+- **Rust toolchain** (1.91+) for building from source ([rustup.rs](https://rustup.rs))
 - **ActivityWatch** running ([download](https://activitywatch.net/downloads/))
 - **macOS 12+** (Monterey) or **Windows 10/11**
 

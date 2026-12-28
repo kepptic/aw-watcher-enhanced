@@ -13,7 +13,7 @@ Thank you for your interest in contributing to aw-watcher-enhanced! This documen
    cd aw-watcher-enhanced
    ```
 
-3. Install the Rust toolchain (1.75+):
+3. Install the Rust toolchain (1.91+):
    ```bash
    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
    ```
