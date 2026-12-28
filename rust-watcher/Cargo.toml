@@ -7,15 +7,16 @@ license = "MPL-2.0"
 
 [dependencies]
 # ActivityWatch client (HTTP API)
-reqwest = { version = "0.12", features = ["json", "blocking"] }
+# Plain HTTP to this computer only (aw-server, Ollama), so no TLS.
+reqwest = { version = "0.13", default-features = false, features = ["json", "blocking"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 chrono = { version = "0.4", features = ["serde"] }
-gethostname = "0.5"
+gethostname = "1"
 
 # Config
-toml = "0.8"
-dirs = "6"
+toml = "1"
+dirs = "7"
 
 # Logging
 log = "0.4"
@@ -23,7 +24,6 @@ env_logger = "0.11"
 
 # Error handling
 thiserror = "2"
-anyhow = "1"
 
 # CLI
 clap = { version = "4", features = ["derive"] }
@@ -38,17 +38,15 @@ regex = "1"
 url = "2"
 
 # File watching
-notify = "7"
+notify = "9"
 
 # macOS-specific
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation = "0.10"
-core-foundation-sys = "0.8"
-core-graphics = "0.24"
 
 # Windows-specific
 [target.'cfg(target_os = "windows")'.dependencies]
-windows = { version = "0.58", features = [
+windows = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_System_ProcessStatus",
     "Win32_System_Threading",

@@ -125,6 +125,7 @@ impl AwClient {
         }
 
         let client = Client::builder()
+            .no_proxy()
             .timeout(Duration::from_secs(30))
             .connect_timeout(Duration::from_secs(5))
             .default_headers(headers)
@@ -231,5 +232,131 @@ mod tests {
         assert_eq!(api_key_from_config("[auth]\napi_key = \"  \"\n", 5600, 5600), None);
         assert_eq!(api_key_from_config("port = 5600\n", 5600, 5600), None);
         assert_eq!(api_key_from_config("not toml [[[", 5600, 5600), None);
+    }
+
+    #[test]
+    fn ignores_http_proxy() {
+        use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
+        use std::net::TcpListener;
+        use std::process::{Command, Stdio};
+        use std::time::Instant;
+
+        const CHILD_ENV: &str = "AW_CLIENT_NO_PROXY_TEST_CHILD";
+
+        if std::env::var_os(CHILD_ENV).is_some() {
+            let server = TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = server.local_addr().unwrap();
+            let (tx, rx) = std::sync::mpsc::channel();
+            let handle = std::thread::spawn(move || {
+                server.set_nonblocking(true).unwrap();
+                let deadline = Instant::now() + Duration::from_secs(5);
+                let stream = loop {
+                    match server.accept() {
+                        Ok((stream, _)) => break stream,
+                        Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                            if Instant::now() >= deadline {
+                                return;
+                            }
+                            std::thread::sleep(Duration::from_millis(10));
+                        }
+                        Err(_) => return,
+                    }
+                };
+                let _ = stream.set_nonblocking(false);
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+                let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+
+                let mut reader = BufReader::new(stream);
+                let mut line = String::new();
+                loop {
+                    line.clear();
+                    match reader.read_line(&mut line) {
+                        Ok(0) | Err(_) => break,
+                        Ok(_) if line == "\r\n" => break,
+                        Ok(_) => {}
+                    }
+                }
+                let mut stream = reader.into_inner();
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+                );
+                let _ = tx.send(());
+            });
+
+            let mut client = AwClient::new("test-watcher", true).unwrap();
+            client.base_url = format!("http://{addr}");
+            client
+                .get_buckets()
+                .expect("AwClient should reach the local server directly");
+            rx.recv_timeout(Duration::from_secs(5))
+                .expect("local server did not receive the request");
+            let _ = handle.join();
+            return;
+        }
+
+        let proxy = TcpListener::bind("127.0.0.1:0").unwrap();
+        proxy.set_nonblocking(true).unwrap();
+        let proxy_url = format!("http://{}", proxy.local_addr().unwrap());
+
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "aw_client::tests::ignores_http_proxy"])
+            .env("HTTP_PROXY", &proxy_url)
+            .env("http_proxy", &proxy_url)
+            .env_remove("NO_PROXY")
+            .env_remove("no_proxy")
+            .env_remove("ALL_PROXY")
+            .env_remove("all_proxy")
+            .env(CHILD_ENV, "1")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let mut proxy_hit = false;
+        let status = loop {
+            match proxy.accept() {
+                Ok((stream, _)) => {
+                    proxy_hit = true;
+                    drop(stream);
+                }
+                Err(e) if e.kind() == ErrorKind::WouldBlock => {}
+                Err(e) => panic!("proxy accept failed: {e}"),
+            }
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("child test timed out");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+
+        if let Ok((stream, _)) = proxy.accept() {
+            proxy_hit = true;
+            drop(stream);
+        }
+
+        let mut stdout = String::new();
+        let mut stderr = String::new();
+        if let Some(mut out) = child.stdout.take() {
+            let _ = out.read_to_string(&mut stdout);
+        }
+        if let Some(mut err) = child.stderr.take() {
+            let _ = err.read_to_string(&mut stderr);
+        }
+
+        assert!(!proxy_hit, "AwClient connected to HTTP_PROXY");
+        assert!(
+            status.success(),
+            "child test failed ({status}):\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        );
+        assert!(
+            stdout.contains("running 1 test"),
+            "expected child to run 1 test:\n{stdout}"
+        );
     }
 }
