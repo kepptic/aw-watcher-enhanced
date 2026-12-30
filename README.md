@@ -82,7 +82,7 @@ See [installer/macos/README.md](installer/macos/README.md) or [installer/README.
 
 ## Requirements
 
-- **Rust toolchain** (1.91+) for building from source ([rustup.rs](https://rustup.rs))
+- **Rust toolchain** (1.91+) for building from source ([rustup.rs](https://rustup.rs)). With rustup, the build uses the exact version in `rust-watcher/rust-toolchain.toml` and downloads it if needed
 - **ActivityWatch** running ([download](https://activitywatch.net/downloads/))
 - **macOS 12+** (Monterey) or **Windows 10/11**
 

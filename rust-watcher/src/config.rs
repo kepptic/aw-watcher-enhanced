@@ -8,7 +8,7 @@ use std::fs;
 use std::path::PathBuf;
 
 /// Top-level configuration.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     pub watcher: WatcherConfig,
@@ -104,21 +104,6 @@ pub struct CategorizationConfig {
 }
 
 // ─── Defaults ────────────────────────────────────────────────────────────────
-
-impl Default for Config {
-    fn default() -> Self {
-        Self {
-            watcher: WatcherConfig::default(),
-            smart_capture: SmartCaptureConfig::default(),
-            ocr: OcrConfig::default(),
-            llm: LlmConfig::default(),
-            browser: BrowserConfig::default(),
-            meeting: MeetingConfig::default(),
-            privacy: PrivacyConfig::default(),
-            categorization: CategorizationConfig::default(),
-        }
-    }
-}
 
 impl Default for WatcherConfig {
     fn default() -> Self {

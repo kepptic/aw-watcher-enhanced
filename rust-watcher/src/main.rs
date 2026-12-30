@@ -568,7 +568,7 @@ fn main() {
                         os_events.retain(|e| {
                             e.app_name
                                 .as_deref()
-                                .map_or(true, |a| !privacy_filter.is_excluded_app(a))
+                                .is_none_or(|a| !privacy_filter.is_excluded_app(a))
                         });
                         if !os_events.is_empty() {
                             let events_json: Vec<serde_json::Value> = os_events
@@ -892,13 +892,112 @@ impl TitleChurn {
                 .iter()
                 .any(|k| d.get(*k).and_then(|v| v.as_str()) == Some(privacy::REDACTED))
         };
-        if self.beats % Self::REFRESH == 0
+        if self.beats.is_multiple_of(Self::REFRESH)
             || self.sent.as_ref().map(redacted) != Some(redacted(data))
         {
             self.sent = Some(data.clone());
         }
         self.beats += 1;
         self.sent.clone()
+    }
+}
+
+/// First `max` characters of `s` (byte slicing panics inside multi-byte chars).
+fn truncate_chars(s: &str, max: usize) -> &str {
+    match s.char_indices().nth(max) {
+        Some((i, _)) => &s[..i],
+        None => s,
+    }
+}
+
+/// Build event data with cheap enrichment (no network/OCR).
+/// Callers must run `PrivacyFilter::apply_to_event` on the result.
+/// Includes category and document context so the first heartbeat after
+/// a window change has enough fields to merge with later enriched heartbeats.
+fn quick_enriched_data(window: &WindowInfo) -> serde_json::Map<String, serde_json::Value> {
+    let mut m = serde_json::Map::new();
+    m.insert("app".into(), window.app.clone().into());
+    m.insert("title".into(), window.title.clone().into());
+
+    // Document context (pure string parsing, no I/O)
+    if let Some(doc) = document::parse_document_context(&window.app, &window.title) {
+        if let Some(f) = &doc.filename {
+            m.insert("doc_file".into(), f.clone().into());
+        }
+        if let Some(p) = &doc.project {
+            m.insert("doc_project".into(), p.clone().into());
+        }
+        if let Some(t) = &doc.doc_type {
+            m.insert("doc_type".into(), t.clone().into());
+        }
+        if let Some(e) = &doc.extension {
+            m.insert("doc_ext".into(), e.clone().into());
+        }
+    }
+
+    // Category (pure function)
+    let category = categorizer::categorize_with_url(&window.app, &window.title, "", "");
+    m.insert("category".into(), category.into());
+
+    m
+}
+
+/// Check macOS Accessibility permission and prompt the user if not granted.
+/// Returns true if permission is already granted.
+#[cfg(target_os = "macos")]
+fn check_accessibility_permission() -> bool {
+    use std::ffi::c_void;
+
+    #[link(name = "ApplicationServices", kind = "framework")]
+    extern "C" {
+        fn AXIsProcessTrusted() -> bool;
+    }
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        fn CFDictionaryCreate(
+            allocator: *const c_void,
+            keys: *const *const c_void,
+            values: *const *const c_void,
+            num_values: isize,
+            key_callbacks: *const c_void,
+            value_callbacks: *const c_void,
+        ) -> *const c_void;
+        fn CFRelease(cf: *const c_void);
+        static kCFTypeDictionaryKeyCallBacks: c_void;
+        static kCFTypeDictionaryValueCallBacks: c_void;
+        static kCFBooleanTrue: *const c_void;
+    }
+
+    extern "C" {
+        // This key is in ApplicationServices but we need to reference it directly
+        static kAXTrustedCheckOptionPrompt: *const c_void;
+        fn AXIsProcessTrustedWithOptions(options: *const c_void) -> bool;
+    }
+
+    unsafe {
+        // Quick check first — avoid showing the prompt if already trusted
+        if AXIsProcessTrusted() {
+            info!("Accessibility permission: granted");
+            return true;
+        }
+
+        // Not trusted — show the system prompt
+        info!("Accessibility permission: not granted, requesting...");
+        let keys = [kAXTrustedCheckOptionPrompt];
+        let values = [kCFBooleanTrue];
+        let options = CFDictionaryCreate(
+            std::ptr::null(),
+            keys.as_ptr(),
+            values.as_ptr(),
+            1,
+            &kCFTypeDictionaryKeyCallBacks as *const c_void,
+            &kCFTypeDictionaryValueCallBacks as *const c_void,
+        );
+
+        let trusted = AXIsProcessTrustedWithOptions(options);
+        CFRelease(options);
+        trusted
     }
 }
 
@@ -1017,104 +1116,5 @@ mod hold_tests {
         assert!(churn.data_for(&st, &("Chrome".into(), "new".into())).is_none());
         let st = state("Chrome", "new");
         assert_eq!(churn.data_for(&st, &("Chrome".into(), "new".into())), st.enriched_data);
-    }
-}
-
-/// First `max` characters of `s` (byte slicing panics inside multi-byte chars).
-fn truncate_chars(s: &str, max: usize) -> &str {
-    match s.char_indices().nth(max) {
-        Some((i, _)) => &s[..i],
-        None => s,
-    }
-}
-
-/// Build event data with cheap enrichment (no network/OCR).
-/// Callers must run `PrivacyFilter::apply_to_event` on the result.
-/// Includes category and document context so the first heartbeat after
-/// a window change has enough fields to merge with later enriched heartbeats.
-fn quick_enriched_data(window: &WindowInfo) -> serde_json::Map<String, serde_json::Value> {
-    let mut m = serde_json::Map::new();
-    m.insert("app".into(), window.app.clone().into());
-    m.insert("title".into(), window.title.clone().into());
-
-    // Document context (pure string parsing, no I/O)
-    if let Some(doc) = document::parse_document_context(&window.app, &window.title) {
-        if let Some(f) = &doc.filename {
-            m.insert("doc_file".into(), f.clone().into());
-        }
-        if let Some(p) = &doc.project {
-            m.insert("doc_project".into(), p.clone().into());
-        }
-        if let Some(t) = &doc.doc_type {
-            m.insert("doc_type".into(), t.clone().into());
-        }
-        if let Some(e) = &doc.extension {
-            m.insert("doc_ext".into(), e.clone().into());
-        }
-    }
-
-    // Category (pure function)
-    let category = categorizer::categorize_with_url(&window.app, &window.title, "", "");
-    m.insert("category".into(), category.into());
-
-    m
-}
-
-/// Check macOS Accessibility permission and prompt the user if not granted.
-/// Returns true if permission is already granted.
-#[cfg(target_os = "macos")]
-fn check_accessibility_permission() -> bool {
-    use std::ffi::c_void;
-
-    #[link(name = "ApplicationServices", kind = "framework")]
-    extern "C" {
-        fn AXIsProcessTrusted() -> bool;
-    }
-
-    #[link(name = "CoreFoundation", kind = "framework")]
-    extern "C" {
-        fn CFDictionaryCreate(
-            allocator: *const c_void,
-            keys: *const *const c_void,
-            values: *const *const c_void,
-            num_values: isize,
-            key_callbacks: *const c_void,
-            value_callbacks: *const c_void,
-        ) -> *const c_void;
-        fn CFRelease(cf: *const c_void);
-        static kCFTypeDictionaryKeyCallBacks: c_void;
-        static kCFTypeDictionaryValueCallBacks: c_void;
-        static kCFBooleanTrue: *const c_void;
-    }
-
-    extern "C" {
-        // This key is in ApplicationServices but we need to reference it directly
-        static kAXTrustedCheckOptionPrompt: *const c_void;
-        fn AXIsProcessTrustedWithOptions(options: *const c_void) -> bool;
-    }
-
-    unsafe {
-        // Quick check first — avoid showing the prompt if already trusted
-        if AXIsProcessTrusted() {
-            info!("Accessibility permission: granted");
-            return true;
-        }
-
-        // Not trusted — show the system prompt
-        info!("Accessibility permission: not granted, requesting...");
-        let keys = [kAXTrustedCheckOptionPrompt];
-        let values = [kCFBooleanTrue];
-        let options = CFDictionaryCreate(
-            std::ptr::null(),
-            keys.as_ptr(),
-            values.as_ptr(),
-            1,
-            &kCFTypeDictionaryKeyCallBacks as *const c_void,
-            &kCFTypeDictionaryValueCallBacks as *const c_void,
-        );
-
-        let trusted = AXIsProcessTrustedWithOptions(options);
-        CFRelease(options);
-        trusted
     }
 }

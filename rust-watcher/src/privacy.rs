@@ -352,8 +352,10 @@ mod tests {
         let f = filter();
         assert_eq!(f.evaluate("1Password", "vault", "", "", ""), Decision::Exclude);
         // Config lists "Bitwarden.exe"; macOS reports "Bitwarden".
-        let mut cfg = PrivacyConfig::default();
-        cfg.exclude_apps = vec!["Signal.exe".into()];
+        let cfg = PrivacyConfig {
+            exclude_apps: vec!["Signal.exe".into()],
+            ..PrivacyConfig::default()
+        };
         let f = PrivacyFilter::new(&cfg);
         assert_eq!(f.evaluate("Signal", "chat", "", "", ""), Decision::Exclude);
         assert_eq!(f.evaluate("signal.exe", "chat", "", "", ""), Decision::Exclude);
@@ -431,9 +433,11 @@ mod tests {
 
     #[test]
     fn test_scrub_keywords_and_text() {
-        let mut cfg = PrivacyConfig::default();
-        cfg.redact_patterns = vec![r"(?i)token".into()];
-        cfg.redact_emails = true;
+        let cfg = PrivacyConfig {
+            redact_patterns: vec![r"(?i)token".into()],
+            redact_emails: true,
+            ..PrivacyConfig::default()
+        };
         let f = PrivacyFilter::new(&cfg);
         assert_eq!(
             f.scrub_keywords(&["api_token".into(), "dev@example.com".into(), "project".into()]),

@@ -3,11 +3,6 @@
 //! Maps window events to semantic categories like "coding", "browsing",
 //! "communication", etc.
 
-/// Categorize an event based on app name, title, and optionally URL/domain.
-pub fn categorize(app: &str, title: &str) -> &'static str {
-    categorize_with_url(app, title, "", "")
-}
-
 /// Categorize with URL/domain context for more specific browser categories.
 pub fn categorize_with_url(app: &str, title: &str, url: &str, domain: &str) -> &'static str {
     let app_lower = app.to_lowercase();
@@ -485,6 +480,11 @@ fn extract_before_separator(text: &str, separator: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Categorize an event based on app name, title, and optionally URL/domain.
+    fn categorize(app: &str, title: &str) -> &'static str {
+        categorize_with_url(app, title, "", "")
+    }
 
     #[test]
     fn test_coding_apps() {

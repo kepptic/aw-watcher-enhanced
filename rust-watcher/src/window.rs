@@ -182,8 +182,8 @@ mod macos {
         type Send0 = unsafe extern "C" fn(*const c_void, *const c_void) -> *const c_void;
         let s: Send0 = std::mem::transmute(objc_msgSend as *const c_void);
         s(
-            s(objc_getClass(b"NSAutoreleasePool\0".as_ptr()), sel_registerName(b"alloc\0".as_ptr())),
-            sel_registerName(b"init\0".as_ptr()),
+            s(objc_getClass(c"NSAutoreleasePool".as_ptr().cast()), sel_registerName(c"alloc".as_ptr().cast())),
+            sel_registerName(c"init".as_ptr().cast()),
         )
     }
 
@@ -194,7 +194,7 @@ mod macos {
         extern "C" { fn objc_msgSend(); }
         type Send0 = unsafe extern "C" fn(*const c_void, *const c_void) -> *const c_void;
         let s: Send0 = std::mem::transmute(objc_msgSend as *const c_void);
-        s(pool, sel_registerName(b"drain\0".as_ptr()));
+        s(pool, sel_registerName(c"drain".as_ptr().cast()));
     }
 
     /// Get window info via Accessibility API (requires permission).
@@ -208,10 +208,7 @@ mod macos {
             let focused_app = ax_get_element(system_wide, "AXFocusedApplication");
             CFRelease(system_wide);
 
-            let focused_app = match focused_app {
-                Some(app) => app,
-                None => return None,
-            };
+            let focused_app = focused_app?;
 
             let app_name = ax_get_string(focused_app, "AXTitle").unwrap_or_default();
 
@@ -261,8 +258,8 @@ mod macos {
 
         unsafe {
             let workspace: *const c_void = send(
-                objc_getClass(b"NSWorkspace\0".as_ptr()),
-                sel_registerName(b"sharedWorkspace\0".as_ptr()),
+                objc_getClass(c"NSWorkspace".as_ptr().cast()),
+                sel_registerName(c"sharedWorkspace".as_ptr().cast()),
             );
             if workspace.is_null() {
                 return None;
@@ -270,7 +267,7 @@ mod macos {
 
             let app: *const c_void = send(
                 workspace,
-                sel_registerName(b"frontmostApplication\0".as_ptr()),
+                sel_registerName(c"frontmostApplication".as_ptr().cast()),
             );
             if app.is_null() {
                 return None;
@@ -278,7 +275,7 @@ mod macos {
 
             let name_ns: *const c_void = send(
                 app,
-                sel_registerName(b"localizedName\0".as_ptr()),
+                sel_registerName(c"localizedName".as_ptr().cast()),
             );
             if name_ns.is_null() {
                 return None;
@@ -355,10 +352,10 @@ mod macos {
             // kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements
             let list = CGWindowListCopyWindowInfo(17, 0);
             if !list.is_null() {
-                let sel_count = sel_registerName(b"count\0".as_ptr());
-                let sel_at = sel_registerName(b"objectAtIndex:\0".as_ptr());
-                let sel_key = sel_registerName(b"objectForKey:\0".as_ptr());
-                let sel_int = sel_registerName(b"intValue\0".as_ptr());
+                let sel_count = sel_registerName(c"count".as_ptr().cast());
+                let sel_at = sel_registerName(c"objectAtIndex:".as_ptr().cast());
+                let sel_key = sel_registerName(c"objectForKey:".as_ptr().cast());
+                let sel_int = sel_registerName(c"intValue".as_ptr().cast());
                 let key_pid = CFString::new("kCGWindowOwnerPID");
                 let key_wid = CFString::new("kCGWindowNumber");
                 let key_layer = CFString::new("kCGWindowLayer");
