@@ -80,11 +80,7 @@ impl LlmCache {
 
     pub fn hit_rate_pct(&self) -> u64 {
         let total = self.hits + self.misses;
-        if total == 0 {
-            0
-        } else {
-            (self.hits * 100) / total
-        }
+        (self.hits * 100).checked_div(total).unwrap_or(0)
     }
 }
 

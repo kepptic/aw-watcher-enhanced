@@ -5,7 +5,9 @@
 //! Captures the current screen and extracts text using Apple's native
 //! VNRecognizeTextRequest. Zero external dependencies for OCR.
 
-use log::{info, warn};
+use log::info;
+#[cfg(target_os = "macos")]
+use log::warn;
 use std::collections::HashSet;
 use std::time::Instant;
 
@@ -53,6 +55,9 @@ impl OcrEngine {
 
     /// Capture a specific window (by CGWindowID) or full screen if None.
     pub fn capture_and_ocr_window(&mut self, window_id: Option<u32>) -> Option<OcrResult> {
+        #[cfg(not(target_os = "macos"))]
+        let _ = window_id;
+
         if !self.available {
             return None;
         }
@@ -180,8 +185,8 @@ mod macos {
             type MsgSend0 = unsafe extern "C" fn(*const c_void, *const c_void) -> *const c_void;
             let send0: MsgSend0 = std::mem::transmute(objc_msgSend as *const c_void);
             let pool = send0(
-                send0(objc_getClass(b"NSAutoreleasePool\0".as_ptr()), sel_registerName(b"alloc\0".as_ptr())),
-                sel_registerName(b"init\0".as_ptr()),
+                send0(objc_getClass(c"NSAutoreleasePool".as_ptr().cast()), sel_registerName(c"alloc".as_ptr().cast())),
+                sel_registerName(c"init".as_ptr().cast()),
             );
 
             // 1. Capture the focused window if we have its ID, else full screen.
@@ -218,7 +223,7 @@ mod macos {
             };
 
             if image.is_null() {
-                send0(pool, sel_registerName(b"drain\0".as_ptr()));
+                send0(pool, sel_registerName(c"drain".as_ptr().cast()));
                 return Err("Failed to capture screen".into());
             }
 
@@ -230,7 +235,7 @@ mod macos {
             CFRelease(image);
 
             // 3. Drain the autorelease pool before returning
-            send0(pool, sel_registerName(b"drain\0".as_ptr()));
+            send0(pool, sel_registerName(c"drain".as_ptr().cast()));
 
             let text = text?;
 

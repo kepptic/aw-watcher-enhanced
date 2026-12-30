@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- With rustup, building from source uses Rust 1.101.0 (`rust-watcher/rust-toolchain.toml`). Rust 1.91 is still the oldest version that works.
+
 ## [1.1.2] - 2026-12-27
 
 ### Changed

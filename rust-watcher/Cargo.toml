@@ -2,6 +2,8 @@
 name = "aw-watcher-enhanced"
 version = "1.1.2"
 edition = "2021"
+# Oldest Rust that builds this; rust-toolchain.toml pins the one we use.
+rust-version = "1.91"
 description = "Enhanced ActivityWatch watcher with rich context capture"
 license = "MPL-2.0"
 

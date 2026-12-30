@@ -14,7 +14,7 @@ install.bat --prebuilt   REM Skip compilation
 ## Requirements
 
 - **Windows 10+**
-- **Rust toolchain** for building from source ([rustup.rs](https://rustup.rs))
+- **Rust toolchain** (1.91+) for building from source ([rustup.rs](https://rustup.rs))
 - **ActivityWatch** installed and running
 
 ## Features on Windows

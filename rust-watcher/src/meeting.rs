@@ -157,7 +157,7 @@ impl Hysteresis {
                 self.candidate_since = None;
                 let gone_long = self
                     .last_seen
-                    .map_or(true, |t| now.duration_since(t) >= END_DELAY);
+                    .is_none_or(|t| now.duration_since(t) >= END_DELAY);
                 if gone_long {
                     self.active = None;
                 }
