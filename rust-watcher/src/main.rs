@@ -65,9 +65,48 @@ const VOLATILE_KEYS: &[&str] = &[
     "ocr_summary",
     "ocr_project",
     "ocr_client",
+    "ai_suggested",
     "recent_files",
     "os_events",
 ];
+
+/// Add the LLM's guesses to `data`, scrubbed, and name the ones added in
+/// `ai_suggested`.
+fn insert_llm_fields(
+    data: &mut serde_json::Map<String, serde_json::Value>,
+    summary: llm::LlmSummary,
+    privacy_filter: &privacy::PrivacyFilter,
+) {
+    let mut suggested: Vec<serde_json::Value> = Vec::new();
+    for (key, value) in [
+        ("ocr_summary", summary.summary),
+        ("ocr_client", summary.client),
+        ("ocr_project", summary.project),
+    ] {
+        if let Some(v) = value {
+            data.insert(key.into(), privacy_filter.scrub_text(&v).into());
+            suggested.push(key.into());
+        }
+    }
+    if !suggested.is_empty() {
+        data.insert("ai_suggested".into(), suggested.into());
+    }
+}
+
+/// Move the volatile fields out of `data`, flattened for the snapshot bucket.
+fn split_volatile(
+    data: &mut serde_json::Map<String, serde_json::Value>,
+) -> serde_json::Map<String, serde_json::Value> {
+    let mut volatile = serde_json::Map::new();
+    for &key in VOLATILE_KEYS {
+        if let Some(v) = data.remove(key) {
+            // Flatten arrays/objects to strings for AW UI compatibility
+            let flat = flatten_value(key, v);
+            volatile.insert(key.into(), flat);
+        }
+    }
+    volatile
+}
 
 fn main() {
     let args = Args::parse();
@@ -543,16 +582,7 @@ fn main() {
                                     };
 
                                     if let Some(summary) = summary {
-                                        let scrub = |s: String| privacy_filter.scrub_text(&s);
-                                        if let Some(s) = summary.summary.map(scrub) {
-                                            data.insert("ocr_summary".into(), s.into());
-                                        }
-                                        if let Some(c) = summary.client.map(scrub) {
-                                            data.insert("ocr_client".into(), c.into());
-                                        }
-                                        if let Some(p) = summary.project.map(scrub) {
-                                            data.insert("ocr_project".into(), p.into());
-                                        }
+                                        insert_llm_fields(&mut data, summary, &privacy_filter);
                                     }
                                 }
                             }
@@ -585,14 +615,7 @@ fn main() {
 
                         // Separate volatile fields (OCR, files, OS events) from stable data.
                         // Heartbeat thread only sends stable fields so aw-server can pulse-merge.
-                        let mut volatile = serde_json::Map::new();
-                        for &key in VOLATILE_KEYS {
-                            if let Some(v) = data.remove(key) {
-                                // Flatten arrays/objects to strings for AW UI compatibility
-                                let flat = flatten_value(key, v);
-                                volatile.insert(key.into(), flat);
-                            }
-                        }
+                        let mut volatile = split_volatile(&mut data);
 
                         // Send volatile data to snapshot bucket (once per enrichment cycle)
                         if !away && !volatile.is_empty() {
@@ -1116,5 +1139,91 @@ mod hold_tests {
         assert!(churn.data_for(&st, &("Chrome".into(), "new".into())).is_none());
         let st = state("Chrome", "new");
         assert_eq!(churn.data_for(&st, &("Chrome".into(), "new".into())), st.enriched_data);
+    }
+}
+
+#[cfg(test)]
+mod ai_suggested_tests {
+    use super::*;
+
+    fn filter() -> privacy::PrivacyFilter {
+        privacy::PrivacyFilter::new(&config::PrivacyConfig::default())
+    }
+
+    fn inserted(summary: Option<&str>, client: Option<&str>, project: Option<&str>) -> EnrichedData {
+        let mut data = EnrichedData::new();
+        let summary = llm::LlmSummary {
+            keywords: Vec::new(),
+            client: client.map(String::from),
+            project: project.map(String::from),
+            summary: summary.map(String::from),
+        };
+        insert_llm_fields(&mut data, summary, &filter());
+        data
+    }
+
+    fn all_three() -> EnrichedData {
+        inserted(Some("Form for 123-45-6789"), Some("Acme"), Some("Website"))
+    }
+
+    #[test]
+    fn marks_every_inserted_field() {
+        let data = all_three();
+        assert_eq!(data["ocr_summary"], "Form for [SSN]");
+        assert_eq!(data["ocr_client"], "Acme");
+        assert_eq!(data["ocr_project"], "Website");
+        assert_eq!(
+            data["ai_suggested"],
+            serde_json::json!(["ocr_summary", "ocr_client", "ocr_project"])
+        );
+        assert!(!data.contains_key("client"));
+        assert_eq!(data.len(), 4);
+    }
+
+    #[test]
+    fn lists_only_what_was_inserted() {
+        let data = inserted(None, Some("Acme"), None);
+        assert_eq!(data["ai_suggested"], serde_json::json!(["ocr_client"]));
+        assert_eq!(data.len(), 2);
+    }
+
+    #[test]
+    fn no_ai_fields_no_mark() {
+        assert!(inserted(None, None, None).is_empty());
+    }
+
+    #[test]
+    fn marked_names_are_volatile_and_derived() {
+        let data = all_three();
+        let listed = data["ai_suggested"].as_array().expect("a list of names");
+        let names = listed.iter().filter_map(|v| v.as_str()).chain(["ai_suggested"]);
+        for name in names {
+            assert!(VOLATILE_KEYS.contains(&name), "{name} not volatile");
+            assert!(privacy::DERIVED_KEYS.contains(&name), "{name} not derived");
+        }
+    }
+
+    #[test]
+    fn redaction_removes_the_mark() {
+        let mut data = all_three();
+        data.insert("app".into(), "Code".into());
+        data.insert("title".into(), "secret.txt - Code".into());
+        assert!(filter().apply_to_event(&mut data));
+        assert_eq!(data["title"], privacy::REDACTED);
+        assert!(!data.contains_key("ai_suggested"));
+    }
+
+    #[test]
+    fn ai_fields_go_only_to_the_snapshot() {
+        let mut data = all_three();
+        data.insert("app".into(), "Code".into());
+        let snapshot = split_volatile(&mut data);
+        assert_eq!(data.len(), 1);
+        assert_eq!(data["app"], "Code");
+        assert_eq!(snapshot.len(), 4);
+        assert_eq!(snapshot["ocr_summary"], "Form for [SSN]");
+        assert_eq!(snapshot["ocr_client"], "Acme");
+        assert_eq!(snapshot["ocr_project"], "Website");
+        assert_eq!(snapshot["ai_suggested"], "ocr_summary, ocr_client, ocr_project");
     }
 }

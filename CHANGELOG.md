@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Snapshot records with AI-written fields (`ocr_summary`, `ocr_client`, `ocr_project`) now name them in `ai_suggested`. Records saved earlier are not changed.
+
 ### Changed
 - With rustup, building from source uses Rust 1.101.0 (`rust-watcher/rust-toolchain.toml`). Rust 1.91 is still the oldest version that works.
 

@@ -145,7 +145,8 @@ Volatile fields (OCR keywords, file activity, OS events) go to a separate snapsh
 | `remote_host` | Title parser | Remote host from RDP/remote desktop sessions |
 | `ide_file`, `ide_project`, `ide_language`, `ide_active_terminal` | VS Code watcher | IDE context merged from aw-watcher-vscode |
 | `ocr_keywords` | OCR engine | Keywords from screen text (snapshot bucket) |
-| `ocr_summary`, `ocr_client`, `ocr_project` | LLM (Ollama) | Extracted context from OCR text (snapshot bucket) |
+| `ocr_summary`, `ocr_client`, `ocr_project` | LLM (Ollama) | AI guesses at the context, from OCR text (snapshot bucket) |
+| `ai_suggested` | LLM (Ollama) | Names of the fields in this record that are AI guesses, as comma-separated text (snapshot bucket) |
 
 ### Joining the two buckets in a query
 
@@ -154,7 +155,7 @@ aw-server-rust 0.14 adds `merge_subwatcher_fields(base, sub, keys)`, which split
 ```
 base = query_bucket("aw-watcher-enhanced_<hostname>");
 snap = query_bucket("aw-watcher-enhanced_snapshot_<hostname>");
-RETURN = merge_subwatcher_fields(base, snap, ["ocr_summary", "ocr_keywords"]);
+RETURN = merge_subwatcher_fields(base, snap, ["ocr_summary", "ocr_keywords", "ai_suggested"]);
 ```
 
 The optional fourth argument is `"base_wins"` (default) or `"sub_wins"` for fields present in both.

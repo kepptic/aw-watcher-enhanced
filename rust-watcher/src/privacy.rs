@@ -282,6 +282,7 @@ pub const DERIVED_KEYS: &[&str] = &[
     "ocr_summary",
     "ocr_client",
     "ocr_project",
+    "ai_suggested",
 ];
 
 /// Redact PII. SSNs and card numbers are always replaced; emails and phone
